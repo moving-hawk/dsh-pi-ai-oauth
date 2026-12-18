@@ -31,12 +31,8 @@ const TEXT = {
     '还没有已添加的 OAuth 账号。点击下方「添加 OAuth 提供商」开始登录。',
     'No OAuth accounts added yet. Use “Add OAuth provider” below to sign in.',
   ],
-  signedIn: ['已登录', 'Signed in'],
-  signedOut: ['未登录', 'Not signed in'],
   planType: ['订阅类型', 'Plan'],
-  validUntil: ['有效至', 'Valid until'],
-  login: ['登录', 'Sign in'],
-  logout: ['退出当前', 'Sign out current'],
+  logout: ['退出', 'Sign out'],
   addAccount: ['添加账号', 'Add account'],
   addProvider: ['添加 OAuth 提供商', 'Add OAuth provider'],
   chooseProvider: ['选择要登录的提供商', 'Choose a provider to sign in'],
@@ -61,10 +57,6 @@ const TEXT = {
     'This page will not open a browser automatically. Copy the link below into your browser to complete authorization; if the callback does not complete automatically, paste the redirected callback URL into the input below.',
   ],
   deviceCode: ['设备码', 'Device code'],
-  expiredRefresh: [
-    '（已过期，使用时将自动刷新）',
-    '(expired — it will refresh automatically when used)',
-  ],
   otherSessionInFlight: ['其他会话正在进行授权', 'Another session is authorizing.'],
   copy: ['复制', 'Copy'],
   copied: ['已复制', 'Copied'],
@@ -97,24 +89,6 @@ function failureMessage(error: unknown): string {
   if (error instanceof Error && error.message.trim() !== '') return error.message
   if (typeof error === 'string' && error.trim() !== '') return error
   return tr('submitFailed')
-}
-
-function formatExpires(ms: number): string {
-  const date = new Date(ms)
-  if (Number.isNaN(date.getTime())) return String(ms)
-  try {
-    return new Intl.DateTimeFormat(isChinese() ? 'zh-CN' : 'en', {
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', hour12: false,
-    }).format(date)
-  } catch {
-    return date.toLocaleString()
-  }
-}
-
-/** Shorten a long account id for the compact account meta line. */
-function shortId(value: string): string {
-  return value.length > 8 ? `${value.slice(0, 8)}…` : value
 }
 
 /** Providers with saved accounts, an active login, or a failure stay in the main list. */
@@ -167,15 +141,7 @@ const CSS = `
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  flex-wrap: wrap;
-  min-height: 28px;
-}
-.dsh-oauth-identity {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
-  min-width: 0;
+  min-height: 24px;
 }
 .dsh-oauth-name {
   font-size: 14px;
@@ -190,21 +156,12 @@ const CSS = `
   color: var(--dsw-alias-label-tertiary, #6b7280);
   overflow-wrap: anywhere;
 }
-.dsh-oauth-status-group {
+.dsh-oauth-header-actions {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
+  flex: none;
 }
-.dsh-oauth-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-tertiary, #6b7280);
-}
-.dsh-oauth-status[data-state='on'] { color: var(--dsw-alias-state-success-primary, #22c55e); }
 .dsh-oauth-dot {
   box-sizing: border-box;
   display: inline-block;
@@ -215,6 +172,14 @@ const CSS = `
   background: var(--dsw-alias-label-tertiary, #6b7280);
 }
 .dsh-oauth-dot[data-state='on'] { background: var(--dsw-alias-state-success-primary, #22c55e); }
+.dsh-oauth-dot-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 8px;
+  height: 8px;
+}
 .dsh-oauth-tag {
   display: inline-flex;
   align-items: center;
@@ -228,12 +193,12 @@ const CSS = `
   white-space: nowrap;
   color: var(--dsw-alias-label-tertiary, #6b7280);
 }
-.dsh-oauth-accounts { display: flex; flex-direction: column; gap: 4px; }
-.dsh-oauth-accounts-heading {
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-tertiary, #6b7280);
+.dsh-oauth-accounts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
 }
 .dsh-oauth-account-list { display: flex; flex-direction: column; }
 .dsh-oauth-account {
@@ -241,23 +206,20 @@ const CSS = `
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  flex-wrap: wrap;
-  padding: 8px 0;
+  padding: 6px 0;
   border-top: 0.5px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
 }
 .dsh-oauth-account:first-child { border-top: none; }
 .dsh-oauth-account-info {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1 1 180px;
+  align-items: center;
+  flex: 1 1 auto;
   min-width: 0;
 }
 .dsh-oauth-account-main {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
   min-width: 0;
 }
 .dsh-oauth-account-name {
@@ -265,24 +227,10 @@ const CSS = `
   line-height: 20px;
   font-weight: 500;
   color: var(--dsw-alias-label-primary, #1f2328);
-  overflow-wrap: anywhere;
-}
-.dsh-oauth-account-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px 6px;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-tertiary, #6b7280);
-}
-.dsh-oauth-expired { color: var(--dsw-alias-state-warn-label, #b26a00); }
-.dsh-oauth-sep { color: var(--dsw-alias-label-tertiary, #6b7280); }
-.dsh-oauth-tail {
-  font-family: ${MONO_FONT};
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--dsw-alias-label-tertiary, #6b7280);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .dsh-oauth-mono { font-family: ${MONO_FONT}; }
 .dsh-oauth-account-actions {
@@ -351,9 +299,9 @@ const CSS = `
   font: inherit;
   font-size: 12px;
   line-height: 18px;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration: none;
   cursor: pointer;
+  transition: color 0.12s ease;
 }
 @media (hover: hover) {
   .dsh-oauth-text-action:hover:not(:disabled) { color: var(--dsw-alias-label-primary, #1f2328); }
@@ -362,10 +310,11 @@ const CSS = `
   box-sizing: border-box;
   display: inline-flex;
   flex: 1 1 0;
+  width: 100%;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-width: 180px;
+  min-width: 0;
   height: 44px;
   padding: 0 14px;
   border: 1px dashed var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.12));
@@ -483,7 +432,7 @@ const CSS = `
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary, #6b7280);
 }
-.dsh-oauth-add-block { display: flex; }
+.dsh-oauth-add-block { display: flex; width: 100%; }
 .dsh-oauth-picker {
   display: flex;
   flex: 1 1 0;
@@ -552,65 +501,36 @@ function PlanTag({ planType }: PlanTagProps): React.ReactElement {
   )
 }
 
-interface AccountMetaProps {
-  readonly expiresAt?: number | undefined
-  readonly accountId?: string | undefined
-  readonly showAccountId: boolean
-}
-
-/** One compact meta line: expiry, then the shortened account id when an email is already shown. */
-function AccountMeta({ expiresAt, accountId, showAccountId }: AccountMetaProps): React.ReactElement | null {
-  const showId = showAccountId && accountId !== undefined && accountId !== ''
-  if (expiresAt === undefined && !showId) return null
-  const expired = expiresAt !== undefined && expiresAt < Date.now()
-  return (
-    <div className="dsh-oauth-account-meta">
-      {expiresAt !== undefined && (
-        <span>
-          {tr('validUntil')} {formatExpires(expiresAt)}
-          {expired && <> <span className="dsh-oauth-expired">{tr('expiredRefresh')}</span></>}
-        </span>
-      )}
-      {expiresAt !== undefined && showId && <span className="dsh-oauth-sep" aria-hidden="true">·</span>}
-      {showId && accountId !== undefined && (
-        <code className="dsh-oauth-tail" title={accountId}>{shortId(accountId)}</code>
-      )}
-    </div>
-  )
-}
-
 interface AccountLineProps {
   readonly label: string
   readonly mono?: boolean
   readonly planType?: string | undefined
   readonly active?: boolean
-  readonly expiresAt?: number | undefined
-  readonly accountId?: string | undefined
-  readonly showAccountId: boolean
 }
 
-/** Shared account identity block for saved accounts and the legacy credential fallback. */
+/** Single-row account identity: optional current dot, email/id, and plan tag. */
 function AccountLine({
-  label, mono = false, planType, active = false, expiresAt, accountId, showAccountId,
+  label, mono = false, planType, active = false,
 }: AccountLineProps): React.ReactElement {
   return (
     <div className="dsh-oauth-account-info">
       <div className="dsh-oauth-account-main">
+        <span className="dsh-oauth-dot-slot">
+          {active && (
+            <span
+              className="dsh-oauth-dot"
+              data-state="on"
+              role="img"
+              aria-label={tr('currentAccount')}
+              title={tr('currentAccount')}
+            />
+          )}
+        </span>
         <span className={mono ? 'dsh-oauth-account-name dsh-oauth-mono' : 'dsh-oauth-account-name'}>
           {label}
         </span>
         {planType !== undefined && <PlanTag planType={planType} />}
-        {active && (
-          <span
-            className="dsh-oauth-dot"
-            data-state="on"
-            role="img"
-            aria-label={tr('currentAccount')}
-            title={tr('currentAccount')}
-          />
-        )}
       </div>
-      <AccountMeta expiresAt={expiresAt} accountId={accountId} showAccountId={showAccountId} />
     </div>
   )
 }
@@ -710,7 +630,6 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
   const accountControlsDisabled = busy || mutationBlocked
   const email = flow.credentialStatus.email
   const planType = flow.credentialStatus.planType
-  const expiresAt = flow.credentialStatus.expiresAt
   const accountId = flow.credentialStatus.accountId
 
   React.useEffect(() => {
@@ -741,20 +660,19 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
   return (
     <div className="dsh-oauth-card" data-flow-key={flow.key} data-attempt-status={attempt.status}>
       <div className="dsh-oauth-card-header">
-        <div className="dsh-oauth-identity">
-          <span className="dsh-oauth-name">{flow.label}</span>
-          <span className="dsh-oauth-key" title={flow.key}>{flow.key}</span>
-        </div>
-        <div className="dsh-oauth-status-group">
-          <span
-            className="dsh-oauth-status"
-            data-state={configured ? 'on' : 'off'}
-            role="status"
+        <span className="dsh-oauth-name">{flow.label}</span>
+        <div className="dsh-oauth-header-actions">
+          <button
+            type="button"
+            className="dsh-oauth-text-action"
+            disabled={loginDisabled || running}
+            onClick={() => {
+              void run(async () => { await beginFlow(flow.key) })
+            }}
           >
-            <span className="dsh-oauth-dot" data-state={configured ? 'on' : 'off'} aria-hidden="true" />
-            {configured ? tr('signedIn') : tr('signedOut')}
-          </span>
-          {configured && !running && (
+            + {tr('addAccount')}
+          </button>
+          {configured && flow.accounts.length === 0 && !running && (
             <button
               type="button"
               className="dsh-oauth-text-action"
@@ -769,19 +687,13 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
         </div>
       </div>
 
-      {configured && flow.accounts.length === 0 && (email !== undefined || accountId !== undefined || expiresAt !== undefined) && (
-        email !== undefined || accountId !== undefined
-          ? (
-            <AccountLine
-              label={email ?? accountId ?? ''}
-              mono={email === undefined}
-              planType={planType}
-              expiresAt={expiresAt}
-              accountId={accountId}
-              showAccountId={email !== undefined}
-            />
-          )
-          : <AccountMeta expiresAt={expiresAt} showAccountId={false} />
+      {configured && flow.accounts.length === 0 && (email !== undefined || accountId !== undefined) && (
+        <AccountLine
+          label={email ?? accountId ?? ''}
+          mono={email === undefined}
+          planType={planType}
+          active
+        />
       )}
 
       {running && (
@@ -890,7 +802,6 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
 
       {flow.accounts.length > 0 && (
         <div className="dsh-oauth-accounts" role="group" aria-label={tr('savedAccounts')}>
-          <span className="dsh-oauth-accounts-heading">{tr('savedAccounts')} ({flow.accounts.length})</span>
           <div className="dsh-oauth-account-list">
             {flow.accounts.map((account) => {
               const label = account.email ?? account.accountId ?? account.slotId
@@ -907,9 +818,6 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
                     mono={account.email === undefined}
                     planType={account.planType}
                     active={account.active}
-                    expiresAt={account.expiresAt}
-                    accountId={account.accountId}
-                    showAccountId={account.email !== undefined}
                   />
                   <div className="dsh-oauth-account-actions">
                     {!account.active && (
@@ -967,8 +875,8 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
         </div>
       )}
 
-      <div className="dsh-oauth-actions">
-        {running ? (
+      {running && (
+        <div className="dsh-oauth-actions">
           <button
             type="button"
             className="dsh-oauth-button"
@@ -979,19 +887,8 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
           >
             {tr('cancel')}
           </button>
-        ) : (
-          <button
-            type="button"
-            className="dsh-oauth-add"
-            disabled={loginDisabled}
-            onClick={() => {
-              void run(async () => { await beginFlow(flow.key) })
-            }}
-          >
-            + {configured ? tr('addAccount') : tr('login')}
-          </button>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -1142,18 +1039,16 @@ export function OAuthSection(): React.ReactElement {
               )}
             </div>
           ) : (
-            <div className="dsh-oauth-actions">
-              <button
-                type="button"
-                className="dsh-oauth-add"
-                onClick={() => {
-                  setAddError(null)
-                  setPickerOpen(true)
-                }}
-              >
-                + {tr('addProvider')}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="dsh-oauth-add"
+              onClick={() => {
+                setAddError(null)
+                setPickerOpen(true)
+              }}
+            >
+              + {tr('addProvider')}
+            </button>
           )}
         </div>
       )}

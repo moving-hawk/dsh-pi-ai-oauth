@@ -171,12 +171,8 @@ window.__ModuleLoader__.load({
           "\u8FD8\u6CA1\u6709\u5DF2\u6DFB\u52A0\u7684 OAuth \u8D26\u53F7\u3002\u70B9\u51FB\u4E0B\u65B9\u300C\u6DFB\u52A0 OAuth \u63D0\u4F9B\u5546\u300D\u5F00\u59CB\u767B\u5F55\u3002",
           "No OAuth accounts added yet. Use \u201CAdd OAuth provider\u201D below to sign in."
         ],
-        signedIn: ["\u5DF2\u767B\u5F55", "Signed in"],
-        signedOut: ["\u672A\u767B\u5F55", "Not signed in"],
         planType: ["\u8BA2\u9605\u7C7B\u578B", "Plan"],
-        validUntil: ["\u6709\u6548\u81F3", "Valid until"],
-        login: ["\u767B\u5F55", "Sign in"],
-        logout: ["\u9000\u51FA\u5F53\u524D", "Sign out current"],
+        logout: ["\u9000\u51FA", "Sign out"],
         addAccount: ["\u6DFB\u52A0\u8D26\u53F7", "Add account"],
         addProvider: ["\u6DFB\u52A0 OAuth \u63D0\u4F9B\u5546", "Add OAuth provider"],
         chooseProvider: ["\u9009\u62E9\u8981\u767B\u5F55\u7684\u63D0\u4F9B\u5546", "Choose a provider to sign in"],
@@ -201,10 +197,6 @@ window.__ModuleLoader__.load({
           "This page will not open a browser automatically. Copy the link below into your browser to complete authorization; if the callback does not complete automatically, paste the redirected callback URL into the input below."
         ],
         deviceCode: ["\u8BBE\u5907\u7801", "Device code"],
-        expiredRefresh: [
-          "\uFF08\u5DF2\u8FC7\u671F\uFF0C\u4F7F\u7528\u65F6\u5C06\u81EA\u52A8\u5237\u65B0\uFF09",
-          "(expired \u2014 it will refresh automatically when used)"
-        ],
         otherSessionInFlight: ["\u5176\u4ED6\u4F1A\u8BDD\u6B63\u5728\u8FDB\u884C\u6388\u6743", "Another session is authorizing."],
         copy: ["\u590D\u5236", "Copy"],
         copied: ["\u5DF2\u590D\u5236", "Copied"],
@@ -229,25 +221,6 @@ window.__ModuleLoader__.load({
         if (error instanceof Error && error.message.trim() !== "") return error.message;
         if (typeof error === "string" && error.trim() !== "") return error;
         return tr("submitFailed");
-      }
-      function formatExpires(ms) {
-        const date = new Date(ms);
-        if (Number.isNaN(date.getTime())) return String(ms);
-        try {
-          return new Intl.DateTimeFormat(isChinese() ? "zh-CN" : "en", {
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-            hour: "2-digit",
-            minute: "2-digit",
-            hour12: false
-          }).format(date);
-        } catch {
-          return date.toLocaleString();
-        }
-      }
-      function shortId(value) {
-        return value.length > 8 ? `${value.slice(0, 8)}\u2026` : value;
       }
       function isFlowVisible(flow) {
         return flow.accounts.length > 0 || flow.attempt.status === "running" || flow.inFlight || flow.attempt.status === "error";
@@ -290,15 +263,7 @@ window.__ModuleLoader__.load({
       align-items: center;
       justify-content: space-between;
       gap: 8px 12px;
-      flex-wrap: wrap;
-      min-height: 28px;
-    }
-    .dsh-oauth-identity {
-      display: inline-flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      gap: 2px 8px;
-      min-width: 0;
+      min-height: 24px;
     }
     .dsh-oauth-name {
       font-size: 14px;
@@ -313,21 +278,12 @@ window.__ModuleLoader__.load({
       color: var(--dsw-alias-label-tertiary, #6b7280);
       overflow-wrap: anywhere;
     }
-    .dsh-oauth-status-group {
+    .dsh-oauth-header-actions {
       display: inline-flex;
       align-items: center;
       gap: 10px;
-      flex-wrap: wrap;
+      flex: none;
     }
-    .dsh-oauth-status {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      line-height: 18px;
-      color: var(--dsw-alias-label-tertiary, #6b7280);
-    }
-    .dsh-oauth-status[data-state='on'] { color: var(--dsw-alias-state-success-primary, #22c55e); }
     .dsh-oauth-dot {
       box-sizing: border-box;
       display: inline-block;
@@ -338,6 +294,14 @@ window.__ModuleLoader__.load({
       background: var(--dsw-alias-label-tertiary, #6b7280);
     }
     .dsh-oauth-dot[data-state='on'] { background: var(--dsw-alias-state-success-primary, #22c55e); }
+    .dsh-oauth-dot-slot {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+      width: 8px;
+      height: 8px;
+    }
     .dsh-oauth-tag {
       display: inline-flex;
       align-items: center;
@@ -351,12 +315,12 @@ window.__ModuleLoader__.load({
       white-space: nowrap;
       color: var(--dsw-alias-label-tertiary, #6b7280);
     }
-    .dsh-oauth-accounts { display: flex; flex-direction: column; gap: 4px; }
-    .dsh-oauth-accounts-heading {
-      font-size: 12px;
-      line-height: 18px;
-      font-weight: 500;
-      color: var(--dsw-alias-label-tertiary, #6b7280);
+    .dsh-oauth-accounts {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 8px;
+      border-top: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
     }
     .dsh-oauth-account-list { display: flex; flex-direction: column; }
     .dsh-oauth-account {
@@ -364,23 +328,20 @@ window.__ModuleLoader__.load({
       align-items: center;
       justify-content: space-between;
       gap: 8px 12px;
-      flex-wrap: wrap;
-      padding: 8px 0;
+      padding: 6px 0;
       border-top: 0.5px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
     }
     .dsh-oauth-account:first-child { border-top: none; }
     .dsh-oauth-account-info {
       display: flex;
-      flex-direction: column;
-      gap: 2px;
-      flex: 1 1 180px;
+      align-items: center;
+      flex: 1 1 auto;
       min-width: 0;
     }
     .dsh-oauth-account-main {
       display: flex;
       align-items: center;
       gap: 6px;
-      flex-wrap: wrap;
       min-width: 0;
     }
     .dsh-oauth-account-name {
@@ -388,24 +349,10 @@ window.__ModuleLoader__.load({
       line-height: 20px;
       font-weight: 500;
       color: var(--dsw-alias-label-primary, #1f2328);
-      overflow-wrap: anywhere;
-    }
-    .dsh-oauth-account-meta {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 2px 6px;
-      font-size: 12px;
-      line-height: 18px;
-      color: var(--dsw-alias-label-tertiary, #6b7280);
-    }
-    .dsh-oauth-expired { color: var(--dsw-alias-state-warn-label, #b26a00); }
-    .dsh-oauth-sep { color: var(--dsw-alias-label-tertiary, #6b7280); }
-    .dsh-oauth-tail {
-      font-family: ${MONO_FONT};
-      font-size: 11px;
-      line-height: 16px;
-      color: var(--dsw-alias-label-tertiary, #6b7280);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
     }
     .dsh-oauth-mono { font-family: ${MONO_FONT}; }
     .dsh-oauth-account-actions {
@@ -474,9 +421,9 @@ window.__ModuleLoader__.load({
       font: inherit;
       font-size: 12px;
       line-height: 18px;
-      text-decoration: underline;
-      text-underline-offset: 2px;
+      text-decoration: none;
       cursor: pointer;
+      transition: color 0.12s ease;
     }
     @media (hover: hover) {
       .dsh-oauth-text-action:hover:not(:disabled) { color: var(--dsw-alias-label-primary, #1f2328); }
@@ -485,10 +432,11 @@ window.__ModuleLoader__.load({
       box-sizing: border-box;
       display: inline-flex;
       flex: 1 1 0;
+      width: 100%;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      min-width: 180px;
+      min-width: 0;
       height: 44px;
       padding: 0 14px;
       border: 1px dashed var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.12));
@@ -606,7 +554,7 @@ window.__ModuleLoader__.load({
       line-height: 18px;
       color: var(--dsw-alias-label-tertiary, #6b7280);
     }
-    .dsh-oauth-add-block { display: flex; }
+    .dsh-oauth-add-block { display: flex; width: 100%; }
     .dsh-oauth-picker {
       display: flex;
       flex: 1 1 0;
@@ -666,22 +614,13 @@ window.__ModuleLoader__.load({
         const upper = planType.toUpperCase();
         return /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-tag", title: `${tr("planType")}: ${upper}` }, upper);
       }
-      function AccountMeta({ expiresAt, accountId, showAccountId }) {
-        const showId = showAccountId && accountId !== void 0 && accountId !== "";
-        if (expiresAt === void 0 && !showId) return null;
-        const expired = expiresAt !== void 0 && expiresAt < Date.now();
-        return /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-account-meta" }, expiresAt !== void 0 && /* @__PURE__ */ React2.createElement("span", null, tr("validUntil"), " ", formatExpires(expiresAt), expired && /* @__PURE__ */ React2.createElement(React2.Fragment, null, " ", /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-expired" }, tr("expiredRefresh")))), expiresAt !== void 0 && showId && /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-sep", "aria-hidden": "true" }, "\xB7"), showId && accountId !== void 0 && /* @__PURE__ */ React2.createElement("code", { className: "dsh-oauth-tail", title: accountId }, shortId(accountId)));
-      }
       function AccountLine({
         label,
         mono = false,
         planType,
-        active = false,
-        expiresAt,
-        accountId,
-        showAccountId
+        active = false
       }) {
-        return /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-account-info" }, /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-account-main" }, /* @__PURE__ */ React2.createElement("span", { className: mono ? "dsh-oauth-account-name dsh-oauth-mono" : "dsh-oauth-account-name" }, label), planType !== void 0 && /* @__PURE__ */ React2.createElement(PlanTag, { planType }), active && /* @__PURE__ */ React2.createElement(
+        return /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-account-info" }, /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-account-main" }, /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-dot-slot" }, active && /* @__PURE__ */ React2.createElement(
           "span",
           {
             className: "dsh-oauth-dot",
@@ -690,7 +629,7 @@ window.__ModuleLoader__.load({
             "aria-label": tr("currentAccount"),
             title: tr("currentAccount")
           }
-        )), /* @__PURE__ */ React2.createElement(AccountMeta, { expiresAt, accountId, showAccountId }));
+        )), /* @__PURE__ */ React2.createElement("span", { className: mono ? "dsh-oauth-account-name dsh-oauth-mono" : "dsh-oauth-account-name" }, label), planType !== void 0 && /* @__PURE__ */ React2.createElement(PlanTag, { planType })));
       }
       function Copyable({ value, label, mono = false }) {
         const [copied, setCopied] = React2.useState(false);
@@ -766,7 +705,6 @@ window.__ModuleLoader__.load({
         const accountControlsDisabled = busy || mutationBlocked;
         const email = flow.credentialStatus.email;
         const planType = flow.credentialStatus.planType;
-        const expiresAt = flow.credentialStatus.expiresAt;
         const accountId = flow.credentialStatus.accountId;
         React2.useEffect(() => {
           setInput("");
@@ -790,16 +728,21 @@ window.__ModuleLoader__.load({
             await onChanged();
           }
         };
-        return /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-card", "data-flow-key": flow.key, "data-attempt-status": attempt.status }, /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-card-header" }, /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-identity" }, /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-name" }, flow.label), /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-key", title: flow.key }, flow.key)), /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-status-group" }, /* @__PURE__ */ React2.createElement(
-          "span",
+        return /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-card", "data-flow-key": flow.key, "data-attempt-status": attempt.status }, /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-card-header" }, /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-name" }, flow.label), /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-header-actions" }, /* @__PURE__ */ React2.createElement(
+          "button",
           {
-            className: "dsh-oauth-status",
-            "data-state": configured ? "on" : "off",
-            role: "status"
+            type: "button",
+            className: "dsh-oauth-text-action",
+            disabled: loginDisabled || running,
+            onClick: () => {
+              void run(async () => {
+                await beginFlow(flow.key);
+              });
+            }
           },
-          /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-dot", "data-state": configured ? "on" : "off", "aria-hidden": "true" }),
-          configured ? tr("signedIn") : tr("signedOut")
-        ), configured && !running && /* @__PURE__ */ React2.createElement(
+          "+ ",
+          tr("addAccount")
+        ), configured && flow.accounts.length === 0 && !running && /* @__PURE__ */ React2.createElement(
           "button",
           {
             type: "button",
@@ -812,17 +755,15 @@ window.__ModuleLoader__.load({
             }
           },
           tr("logout")
-        ))), configured && flow.accounts.length === 0 && (email !== void 0 || accountId !== void 0 || expiresAt !== void 0) && (email !== void 0 || accountId !== void 0 ? /* @__PURE__ */ React2.createElement(
+        ))), configured && flow.accounts.length === 0 && (email !== void 0 || accountId !== void 0) && /* @__PURE__ */ React2.createElement(
           AccountLine,
           {
             label: email ?? accountId ?? "",
             mono: email === void 0,
             planType,
-            expiresAt,
-            accountId,
-            showAccountId: email !== void 0
+            active: true
           }
-        ) : /* @__PURE__ */ React2.createElement(AccountMeta, { expiresAt, showAccountId: false })), running && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-status-row", role: "status" }, /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-status-label" }, tr("running")), attempt.notice?.message !== void 0 && attempt.notice.message !== "" && /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-notice" }, attempt.notice.message)), attempt.status === "authorized" && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback", "data-tone": "success" }, tr("authorizedFeedback")), attempt.status === "cancelled" && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback" }, tr("cancelledFeedback")), attempt.status === "error" && attempt.error !== void 0 && /* @__PURE__ */ React2.createElement("div", { role: "alert", className: "dsh-oauth-error" }, attempt.error), localError !== null && /* @__PURE__ */ React2.createElement("div", { role: "alert", className: "dsh-oauth-error" }, localError), running && pending?.kind === "select" && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-field", role: "group", "aria-label": pending.message || tr("chooseMethod") }, /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-label" }, pending.message || tr("chooseMethod")), /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-options" }, pending.options?.map((option) => /* @__PURE__ */ React2.createElement(
+        ), running && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-status-row", role: "status" }, /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-status-label" }, tr("running")), attempt.notice?.message !== void 0 && attempt.notice.message !== "" && /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-notice" }, attempt.notice.message)), attempt.status === "authorized" && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback", "data-tone": "success" }, tr("authorizedFeedback")), attempt.status === "cancelled" && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback" }, tr("cancelledFeedback")), attempt.status === "error" && attempt.error !== void 0 && /* @__PURE__ */ React2.createElement("div", { role: "alert", className: "dsh-oauth-error" }, attempt.error), localError !== null && /* @__PURE__ */ React2.createElement("div", { role: "alert", className: "dsh-oauth-error" }, localError), running && pending?.kind === "select" && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-field", role: "group", "aria-label": pending.message || tr("chooseMethod") }, /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-label" }, pending.message || tr("chooseMethod")), /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-options" }, pending.options?.map((option) => /* @__PURE__ */ React2.createElement(
           "button",
           {
             key: option.id,
@@ -874,7 +815,7 @@ window.__ModuleLoader__.load({
             },
             tr("submit")
           ))
-        ), running && pending === void 0 && /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-waiting", role: "status" }, tr("waiting")), otherSession && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback" }, tr("otherSessionInFlight")), flow.accounts.length > 0 && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-accounts", role: "group", "aria-label": tr("savedAccounts") }, /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-accounts-heading" }, tr("savedAccounts"), " (", flow.accounts.length, ")"), /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-account-list" }, flow.accounts.map((account) => {
+        ), running && pending === void 0 && /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-waiting", role: "status" }, tr("waiting")), otherSession && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback" }, tr("otherSessionInFlight")), flow.accounts.length > 0 && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-accounts", role: "group", "aria-label": tr("savedAccounts") }, /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-account-list" }, flow.accounts.map((account) => {
           const label = account.email ?? account.accountId ?? account.slotId;
           const confirming = confirmingRemove === account.slotId;
           return /* @__PURE__ */ React2.createElement(
@@ -891,10 +832,7 @@ window.__ModuleLoader__.load({
                 label,
                 mono: account.email === void 0,
                 planType: account.planType,
-                active: account.active,
-                expiresAt: account.expiresAt,
-                accountId: account.accountId,
-                showAccountId: account.email !== void 0
+                active: account.active
               }
             ),
             /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-account-actions" }, !account.active && /* @__PURE__ */ React2.createElement(
@@ -948,7 +886,7 @@ window.__ModuleLoader__.load({
               tr("removeAccount")
             ))
           );
-        })), mutationBlocked && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback" }, tr("mutationBlocked"))), /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-actions" }, running ? /* @__PURE__ */ React2.createElement(
+        })), mutationBlocked && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback" }, tr("mutationBlocked"))), running && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-actions" }, /* @__PURE__ */ React2.createElement(
           "button",
           {
             type: "button",
@@ -961,20 +899,6 @@ window.__ModuleLoader__.load({
             }
           },
           tr("cancel")
-        ) : /* @__PURE__ */ React2.createElement(
-          "button",
-          {
-            type: "button",
-            className: "dsh-oauth-add",
-            disabled: loginDisabled,
-            onClick: () => {
-              void run(async () => {
-                await beginFlow(flow.key);
-              });
-            }
-          },
-          "+ ",
-          configured ? tr("addAccount") : tr("login")
         )));
       }
       function OAuthSection() {
@@ -1080,7 +1004,7 @@ window.__ModuleLoader__.load({
             /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-picker-name" }, flow.label),
             /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-key" }, flow.key)
           );
-        })), addError !== null && /* @__PURE__ */ React2.createElement("div", { role: "alert", className: "dsh-oauth-error" }, addError)) : /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-actions" }, /* @__PURE__ */ React2.createElement(
+        })), addError !== null && /* @__PURE__ */ React2.createElement("div", { role: "alert", className: "dsh-oauth-error" }, addError)) : /* @__PURE__ */ React2.createElement(
           "button",
           {
             type: "button",
@@ -1092,7 +1016,7 @@ window.__ModuleLoader__.load({
           },
           "+ ",
           tr("addProvider")
-        ))));
+        )));
       }
 
       // src/client/index.ts
