@@ -15,7 +15,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const dist = path.join(root, 'dist')
 const hostOut = path.join(dist, 'host', 'index.js')
 const clientOut = path.join(dist, 'client', 'index.js')
-const MODULE_ID = '@local/dsh-pi-ai-oauth'
+const MODULE_ID = '@moving-hawk/dsh-pi-ai-oauth'
 
 function indent(text, pad) {
   return text.split('\n').map(line => (line.length > 0 ? pad + line : line)).join('\n')

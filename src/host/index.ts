@@ -1,5 +1,5 @@
 /**
- * Host entry for `@local/dsh-pi-ai-oauth`.
+ * Host entry for `@moving-hawk/dsh-pi-ai-oauth`.
  *
  * Injects the real DSH services (`authorization`, `credentials`, `webServer`),
  * mounts the same-origin `/api/pi-ai-oauth/*` JSON routes, and tears both the

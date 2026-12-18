@@ -4,7 +4,7 @@
 
 ## 1. 整体分层
 
-本插件是一个基于 TypeScript 编写、编译为 ESM / DSH Client Module 的 Host + Client 双端 bundle（包名遵循官方本地插件命名规范 `@local/dsh-pi-ai-oauth`，row id `dsh-pi-ai-oauth`），在 DSH 现有 `authorization`、`credentials` 与 `webServer` 服务之上建立极简桥接层：
+本插件是一个基于 TypeScript 编写、编译为 ESM / DSH Client Module 的 Host + Client 双端 bundle（包名遵循官方本地插件命名规范 `@moving-hawk/dsh-pi-ai-oauth`，row id `dsh-pi-ai-oauth`），在 DSH 现有 `authorization`、`credentials` 与 `webServer` 服务之上建立极简桥接层：
 
 ```text
 Web Client (src/client/ -> dist/client/index.js)
@@ -56,9 +56,9 @@ Host Plugin (src/host/ -> dist/host/index.js)
 
 ```text
 dsh-pi-ai-oauth/
-├── package.json            # name: @local/dsh-pi-ai-oauth, type: module, exports, dsh.bundle.patch, dsh.client
+├── package.json            # name: @moving-hawk/dsh-pi-ai-oauth, type: module, exports, dsh.bundle.patch, dsh.client
 ├── tsconfig.json           # TypeScript 编译配置
-├── cordis.patch.yml        # 向 Host 插入 id: dsh-pi-ai-oauth, name: @local/dsh-pi-ai-oauth
+├── cordis.patch.yml        # 向 Host 插入 id: dsh-pi-ai-oauth, name: @moving-hawk/dsh-pi-ai-oauth
 ├── src/
 │   ├── shared/types.ts     # Host 与 Client 共享的脱敏 DTO 与 API 类型
 │   ├── host/

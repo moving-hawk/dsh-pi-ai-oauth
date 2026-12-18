@@ -1,8 +1,12 @@
 {
-  "name": "@local/dsh-pi-ai-oauth",
+  "name": "@moving-hawk/dsh-pi-ai-oauth",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/moving-hawk/dsh-pi-ai-oauth.git"
+  },
   "description": "OAuth sign-in settings page for the built-in llm-pi-ai model providers of DeepSeek Harness.",
   "type": "module",
   "main": "./dist/host/index.js",

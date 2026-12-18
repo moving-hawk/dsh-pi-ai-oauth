@@ -1,5 +1,5 @@
 /**
- * Client entry for `@local/dsh-pi-ai-oauth`.
+ * Client entry for `@moving-hawk/dsh-pi-ai-oauth`.
  *
  * Registers the OAuth page into the safe, list-typed `settings.section` slot
  * and its nav glyph into `settings.section.icon` under the same entry id.

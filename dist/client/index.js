@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@local/dsh-pi-ai-oauth',
+  id: '@moving-hawk/dsh-pi-ai-oauth',
   factory(require) {
     "use strict";
     var __dshPiAiOAuth = (() => {
