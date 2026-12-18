@@ -66,7 +66,7 @@ var OAuthBridge = class {
    * @returns flow summaries in display order.
    */
   async listFlows() {
-    const entries = this.authorization.list().filter((entry) => isPiAiKey(entry.key));
+    const entries = this.authorization.list().filter((entry) => isPiAiKey(entry.key) && entry.methods.some((method) => method.id === "oauth"));
     const summaries = [];
     for (const entry of entries) {
       summaries.push({
@@ -93,7 +93,7 @@ var OAuthBridge = class {
   begin(key, method) {
     this.assertPiAiKey(key);
     const flow = this.authorization.describe(key);
-    if (flow === void 0) {
+    if (flow === void 0 || !flow.methods.some((candidate) => candidate.id === "oauth")) {
       throw new BridgeError("NO_FLOW", `No authorization flow is registered for "${key}".`, 404);
     }
     if (method !== void 0 && !flow.methods.some((candidate) => candidate.id === method)) {

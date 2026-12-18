@@ -4,6 +4,7 @@ import { OAuthBridge, BridgeError } from '../src/host/bridge.ts'
 
 const flowKey = 'llm-pi-ai/openai-codex'
 const otherKey = 'llm-pi-ai/anthropic'
+const apiKeyOnlyKey = 'llm-pi-ai/api-key-only'
 
 /** Let promise continuations and microtasks run without relying on wall-clock timers. */
 const settle = () => new Promise(resolve => setImmediate(resolve))
@@ -13,6 +14,7 @@ class MockAuthorization {
     this.flows = [
       { key: otherKey, label: 'Anthropic', methods: [{ id: 'oauth', label: 'OAuth' }] },
       { key: flowKey, label: 'OpenAI Codex', methods: [{ id: 'oauth', label: 'OAuth' }] },
+      { key: apiKeyOnlyKey, label: 'API Key Only', methods: [{ id: 'api-key', label: 'API Key' }] },
       { key: 'other/plugin', label: 'Other', methods: [{ id: 'login', label: 'Login' }] },
     ]
     this.running = new Set()
@@ -105,6 +107,20 @@ test('begin validates keys, methods, and single-flight', async () => {
   assert.equal(attempt.pendingPrompt.kind, 'select')
   assert.throws(() => bridge.begin(flowKey), error => error instanceof BridgeError && error.status === 409 && error.code === 'ALREADY_IN_FLIGHT')
   bridge.dispose()
+})
+
+test('api-key-only llm-pi-ai flows are hidden from listFlows and rejected by begin', async () => {
+  const { bridge } = setup()
+  const flows = await bridge.listFlows()
+  assert.ok(!flows.some(flow => flow.key === apiKeyOnlyKey))
+  assert.throws(
+    () => bridge.begin(apiKeyOnlyKey),
+    error => error instanceof BridgeError && error.status === 404 && error.code === 'NO_FLOW',
+  )
+  assert.throws(
+    () => bridge.begin(apiKeyOnlyKey, 'api-key'),
+    error => error instanceof BridgeError && error.status === 404 && error.code === 'NO_FLOW',
+  )
 })
 
 test('listFlows reports external in-flight attempts and begin refuses a duplicate', async () => {

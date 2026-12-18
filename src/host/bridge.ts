@@ -192,7 +192,9 @@ export class OAuthBridge {
    * @returns flow summaries in display order.
    */
   async listFlows(): Promise<FlowSummary[]> {
-    const entries = this.authorization.list().filter(entry => isPiAiKey(entry.key))
+    const entries = this.authorization.list().filter(entry => (
+      isPiAiKey(entry.key) && entry.methods.some(method => method.id === 'oauth')
+    ))
     const summaries: FlowSummary[] = []
     for (const entry of entries) {
       summaries.push({
@@ -220,7 +222,7 @@ export class OAuthBridge {
   begin(key: string, method?: string): AttemptSnapshot {
     this.assertPiAiKey(key)
     const flow = this.authorization.describe(key)
-    if (flow === undefined) {
+    if (flow === undefined || !flow.methods.some(candidate => candidate.id === 'oauth')) {
       throw new BridgeError('NO_FLOW', `No authorization flow is registered for "${key}".`, 404)
     }
     if (method !== undefined && !flow.methods.some(candidate => candidate.id === method)) {
