@@ -156,6 +156,7 @@ window.__ModuleLoader__.load({
 
       // src/client/OAuthSection.tsx
       var POLL_INTERVAL_MS = 800;
+      var TRANSIENT_FEEDBACK_MS = 4e3;
       var MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
       var TEXT = {
         sectionTitle: ["OAuth \u767B\u5F55", "OAuth sign-in"],
@@ -319,8 +320,6 @@ window.__ModuleLoader__.load({
       display: flex;
       flex-direction: column;
       gap: 6px;
-      padding-top: 8px;
-      border-top: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
     }
     .dsh-oauth-account-list { display: flex; flex-direction: column; }
     .dsh-oauth-account {
@@ -453,7 +452,15 @@ window.__ModuleLoader__.load({
         background: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));
       }
     }
-    .dsh-oauth-actions { display: flex; justify-content: flex-end; }
+    .dsh-oauth-login {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .dsh-oauth-login[data-divided='true'] {
+      padding-top: 8px;
+      border-top: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
+    }
     .dsh-oauth-feedback {
       font-size: 12px;
       line-height: 18px;
@@ -691,6 +698,7 @@ window.__ModuleLoader__.load({
         const [busy, setBusy] = React2.useState(false);
         const [localError, setLocalError] = React2.useState(null);
         const [confirmingRemove, setConfirmingRemove] = React2.useState(null);
+        const [dismissedTransientKey, setDismissedTransientKey] = React2.useState(null);
         const inputId = React2.useId();
         const attempt = flow.attempt;
         const pending = attempt.pendingPrompt;
@@ -706,6 +714,12 @@ window.__ModuleLoader__.load({
         const email = flow.credentialStatus.email;
         const planType = flow.credentialStatus.planType;
         const accountId = flow.credentialStatus.accountId;
+        const showCredentialLine = configured && flow.accounts.length === 0 && (email !== void 0 || accountId !== void 0);
+        const hasAccountSection = flow.accounts.length > 0 || showCredentialLine;
+        const transientKey = attempt.status === "authorized" || attempt.status === "cancelled" ? `${attempt.status}:${attempt.updatedAt}` : null;
+        const transientExpired = transientKey !== null && Date.now() - attempt.updatedAt >= TRANSIENT_FEEDBACK_MS;
+        const transientVisible = transientKey !== null && dismissedTransientKey !== transientKey && !transientExpired;
+        const hasLoginArea = running || transientVisible || attempt.status === "error" && attempt.error !== void 0 || localError !== null || otherSession;
         React2.useEffect(() => {
           setInput("");
           setLocalError(null);
@@ -715,6 +729,17 @@ window.__ModuleLoader__.load({
             setConfirmingRemove(null);
           }
         }, [confirmingRemove, flow.accounts]);
+        React2.useEffect(() => {
+          if (transientKey === null) return;
+          const remaining = TRANSIENT_FEEDBACK_MS - (Date.now() - attempt.updatedAt);
+          if (remaining <= 0) return;
+          const timer = window.setTimeout(() => {
+            setDismissedTransientKey(transientKey);
+          }, remaining);
+          return () => {
+            window.clearTimeout(timer);
+          };
+        }, [transientKey, attempt.updatedAt]);
         const run = async (action) => {
           setConfirmingRemove(null);
           setBusy(true);
@@ -728,12 +753,26 @@ window.__ModuleLoader__.load({
             await onChanged();
           }
         };
-        return /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-card", "data-flow-key": flow.key, "data-attempt-status": attempt.status }, /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-card-header" }, /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-name" }, flow.label), /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-header-actions" }, /* @__PURE__ */ React2.createElement(
+        return /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-card", "data-flow-key": flow.key, "data-attempt-status": attempt.status }, /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-card-header" }, /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-name" }, flow.label), /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-header-actions" }, running ? /* @__PURE__ */ React2.createElement(
+          "button",
+          {
+            type: "button",
+            className: "dsh-oauth-button",
+            "data-size": "sm",
+            disabled,
+            onClick: () => {
+              void run(async () => {
+                await cancelFlow(flow.key);
+              });
+            }
+          },
+          tr("cancel")
+        ) : /* @__PURE__ */ React2.createElement(React2.Fragment, null, /* @__PURE__ */ React2.createElement(
           "button",
           {
             type: "button",
             className: "dsh-oauth-text-action",
-            disabled: loginDisabled || running,
+            disabled: loginDisabled,
             onClick: () => {
               void run(async () => {
                 await beginFlow(flow.key);
@@ -742,7 +781,7 @@ window.__ModuleLoader__.load({
           },
           "+ ",
           tr("addAccount")
-        ), configured && flow.accounts.length === 0 && !running && /* @__PURE__ */ React2.createElement(
+        ), configured && flow.accounts.length === 0 && /* @__PURE__ */ React2.createElement(
           "button",
           {
             type: "button",
@@ -755,7 +794,7 @@ window.__ModuleLoader__.load({
             }
           },
           tr("logout")
-        ))), configured && flow.accounts.length === 0 && (email !== void 0 || accountId !== void 0) && /* @__PURE__ */ React2.createElement(
+        )))), showCredentialLine && /* @__PURE__ */ React2.createElement(
           AccountLine,
           {
             label: email ?? accountId ?? "",
@@ -763,59 +802,7 @@ window.__ModuleLoader__.load({
             planType,
             active: true
           }
-        ), running && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-status-row", role: "status" }, /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-status-label" }, tr("running")), attempt.notice?.message !== void 0 && attempt.notice.message !== "" && /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-notice" }, attempt.notice.message)), attempt.status === "authorized" && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback", "data-tone": "success" }, tr("authorizedFeedback")), attempt.status === "cancelled" && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback" }, tr("cancelledFeedback")), attempt.status === "error" && attempt.error !== void 0 && /* @__PURE__ */ React2.createElement("div", { role: "alert", className: "dsh-oauth-error" }, attempt.error), localError !== null && /* @__PURE__ */ React2.createElement("div", { role: "alert", className: "dsh-oauth-error" }, localError), running && pending?.kind === "select" && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-field", role: "group", "aria-label": pending.message || tr("chooseMethod") }, /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-label" }, pending.message || tr("chooseMethod")), /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-options" }, pending.options?.map((option) => /* @__PURE__ */ React2.createElement(
-          "button",
-          {
-            key: option.id,
-            type: "button",
-            disabled,
-            className: "dsh-oauth-option",
-            onClick: () => {
-              void run(async () => {
-                await submitPrompt(flow.key, pending.id, option.id);
-              });
-            }
-          },
-          /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-option-label" }, option.label),
-          option.description !== void 0 && /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-option-description" }, option.description)
-        )))), running && attempt.notice?.url !== void 0 && attempt.notice.code === void 0 && /* @__PURE__ */ React2.createElement("p", { className: "dsh-oauth-guide" }, tr("browserGuide")), running && attempt.notice?.url !== void 0 && /* @__PURE__ */ React2.createElement(Copyable, { value: attempt.notice.url, label: tr("authorizationLink") }), running && attempt.notice?.code !== void 0 && /* @__PURE__ */ React2.createElement(Copyable, { value: attempt.notice.code, label: tr("deviceCode"), mono: true }), running && pending !== void 0 && pending.kind !== "select" && /* @__PURE__ */ React2.createElement(
-          "form",
-          {
-            className: "dsh-oauth-field",
-            onSubmit: (event) => {
-              event.preventDefault();
-              if (busy || input.trim() === "") return;
-              const value = input;
-              void run(async () => {
-                await submitPrompt(flow.key, pending.id, value);
-              });
-            }
-          },
-          /* @__PURE__ */ React2.createElement("label", { className: "dsh-oauth-label", htmlFor: inputId }, pending.message || tr("pasteLabel")),
-          /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-input-row" }, /* @__PURE__ */ React2.createElement(
-            "input",
-            {
-              id: inputId,
-              type: pending.kind === "secret" ? "password" : "text",
-              value: input,
-              placeholder: pending.placeholder ?? "",
-              autoComplete: "off",
-              spellCheck: false,
-              onChange: (event) => {
-                setInput(event.target.value);
-              },
-              className: "dsh-oauth-input"
-            }
-          ), /* @__PURE__ */ React2.createElement(
-            "button",
-            {
-              type: "submit",
-              disabled: busy || input.trim() === "",
-              className: "dsh-oauth-button"
-            },
-            tr("submit")
-          ))
-        ), running && pending === void 0 && /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-waiting", role: "status" }, tr("waiting")), otherSession && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback" }, tr("otherSessionInFlight")), flow.accounts.length > 0 && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-accounts", role: "group", "aria-label": tr("savedAccounts") }, /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-account-list" }, flow.accounts.map((account) => {
+        ), flow.accounts.length > 0 && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-accounts", role: "group", "aria-label": tr("savedAccounts") }, /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-account-list" }, flow.accounts.map((account) => {
           const label = account.email ?? account.accountId ?? account.slotId;
           const confirming = confirmingRemove === account.slotId;
           return /* @__PURE__ */ React2.createElement(
@@ -886,20 +873,68 @@ window.__ModuleLoader__.load({
               tr("removeAccount")
             ))
           );
-        })), mutationBlocked && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback" }, tr("mutationBlocked"))), running && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-actions" }, /* @__PURE__ */ React2.createElement(
-          "button",
+        })), mutationBlocked && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback" }, tr("mutationBlocked"))), hasLoginArea && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-login", "data-divided": hasAccountSection ? "true" : void 0 }, running && /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-status-row", role: "status" }, /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-status-label" }, tr("running")), attempt.notice?.message !== void 0 && attempt.notice.message !== "" && /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-notice" }, attempt.notice.message)), transientVisible && attempt.status === "authorized" && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback", "data-tone": "success" }, tr("authorizedFeedback")), transientVisible && attempt.status === "cancelled" && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback" }, tr("cancelledFeedback")), attempt.status === "error" && attempt.error !== void 0 && /* @__PURE__ */ React2.createElement("div", { role: "alert", className: "dsh-oauth-error" }, attempt.error), localError !== null && /* @__PURE__ */ React2.createElement("div", { role: "alert", className: "dsh-oauth-error" }, localError), running && pending?.kind === "select" && /* @__PURE__ */ React2.createElement(
+          "div",
           {
-            type: "button",
-            className: "dsh-oauth-button",
-            disabled,
-            onClick: () => {
+            className: "dsh-oauth-field",
+            role: "group",
+            "aria-label": pending.message || tr("chooseMethod")
+          },
+          /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-label" }, pending.message || tr("chooseMethod")),
+          /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-options" }, pending.options?.map((option) => /* @__PURE__ */ React2.createElement(
+            "button",
+            {
+              key: option.id,
+              type: "button",
+              disabled,
+              className: "dsh-oauth-option",
+              onClick: () => {
+                void run(async () => {
+                  await submitPrompt(flow.key, pending.id, option.id);
+                });
+              }
+            },
+            /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-option-label" }, option.label),
+            option.description !== void 0 && /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-option-description" }, option.description)
+          )))
+        ), running && attempt.notice?.url !== void 0 && attempt.notice.code === void 0 && /* @__PURE__ */ React2.createElement("p", { className: "dsh-oauth-guide" }, tr("browserGuide")), running && attempt.notice?.url !== void 0 && /* @__PURE__ */ React2.createElement(Copyable, { value: attempt.notice.url, label: tr("authorizationLink") }), running && attempt.notice?.code !== void 0 && /* @__PURE__ */ React2.createElement(Copyable, { value: attempt.notice.code, label: tr("deviceCode"), mono: true }), running && pending !== void 0 && pending.kind !== "select" && /* @__PURE__ */ React2.createElement(
+          "form",
+          {
+            className: "dsh-oauth-field",
+            onSubmit: (event) => {
+              event.preventDefault();
+              if (busy || input.trim() === "") return;
+              const value = input;
               void run(async () => {
-                await cancelFlow(flow.key);
+                await submitPrompt(flow.key, pending.id, value);
               });
             }
           },
-          tr("cancel")
-        )));
+          /* @__PURE__ */ React2.createElement("label", { className: "dsh-oauth-label", htmlFor: inputId }, pending.message || tr("pasteLabel")),
+          /* @__PURE__ */ React2.createElement("div", { className: "dsh-oauth-input-row" }, /* @__PURE__ */ React2.createElement(
+            "input",
+            {
+              id: inputId,
+              type: pending.kind === "secret" ? "password" : "text",
+              value: input,
+              placeholder: pending.placeholder ?? "",
+              autoComplete: "off",
+              spellCheck: false,
+              onChange: (event) => {
+                setInput(event.target.value);
+              },
+              className: "dsh-oauth-input"
+            }
+          ), /* @__PURE__ */ React2.createElement(
+            "button",
+            {
+              type: "submit",
+              disabled: busy || input.trim() === "",
+              className: "dsh-oauth-button"
+            },
+            tr("submit")
+          ))
+        ), running && pending === void 0 && /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-waiting", role: "status" }, tr("waiting")), otherSession && /* @__PURE__ */ React2.createElement("div", { role: "status", className: "dsh-oauth-feedback" }, tr("otherSessionInFlight"))));
       }
       function OAuthSection() {
         const [flows, setFlows] = React2.useState([]);

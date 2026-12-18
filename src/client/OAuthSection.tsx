@@ -14,6 +14,7 @@ import { beginFlow, cancelFlow, fetchFlows, logoutFlow, removeAccount, submitPro
 import { isAccountMutationBlocked, isLoginBlockedByOtherSession, shouldPollFlows } from './flow-state.ts'
 
 const POLL_INTERVAL_MS = 800
+const TRANSIENT_FEEDBACK_MS = 4000
 const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 
 type TextPair = readonly [zh: string, en: string]
@@ -197,8 +198,6 @@ const CSS = `
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
 }
 .dsh-oauth-account-list { display: flex; flex-direction: column; }
 .dsh-oauth-account {
@@ -331,7 +330,15 @@ const CSS = `
     background: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06));
   }
 }
-.dsh-oauth-actions { display: flex; justify-content: flex-end; }
+.dsh-oauth-login {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dsh-oauth-login[data-divided='true'] {
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
+}
 .dsh-oauth-feedback {
   font-size: 12px;
   line-height: 18px;
@@ -616,6 +623,7 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
   const [busy, setBusy] = React.useState(false)
   const [localError, setLocalError] = React.useState<string | null>(null)
   const [confirmingRemove, setConfirmingRemove] = React.useState<string | null>(null)
+  const [dismissedTransientKey, setDismissedTransientKey] = React.useState<string | null>(null)
   const inputId = React.useId()
   const attempt: AttemptSnapshot = flow.attempt
   const pending = attempt.pendingPrompt
@@ -631,6 +639,23 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
   const email = flow.credentialStatus.email
   const planType = flow.credentialStatus.planType
   const accountId = flow.credentialStatus.accountId
+  const showCredentialLine = configured
+    && flow.accounts.length === 0
+    && (email !== undefined || accountId !== undefined)
+  const hasAccountSection = flow.accounts.length > 0 || showCredentialLine
+  const transientKey = attempt.status === 'authorized' || attempt.status === 'cancelled'
+    ? `${attempt.status}:${attempt.updatedAt}`
+    : null
+  const transientExpired = transientKey !== null
+    && Date.now() - attempt.updatedAt >= TRANSIENT_FEEDBACK_MS
+  const transientVisible = transientKey !== null
+    && dismissedTransientKey !== transientKey
+    && !transientExpired
+  const hasLoginArea = running
+    || transientVisible
+    || (attempt.status === 'error' && attempt.error !== undefined)
+    || localError !== null
+    || otherSession
 
   React.useEffect(() => {
     setInput('')
@@ -642,6 +667,16 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
       setConfirmingRemove(null)
     }
   }, [confirmingRemove, flow.accounts])
+
+  React.useEffect(() => {
+    if (transientKey === null) return
+    const remaining = TRANSIENT_FEEDBACK_MS - (Date.now() - attempt.updatedAt)
+    if (remaining <= 0) return
+    const timer = window.setTimeout(() => {
+      setDismissedTransientKey(transientKey)
+    }, remaining)
+    return () => { window.clearTimeout(timer) }
+  }, [transientKey, attempt.updatedAt])
 
   const run = async (action: () => Promise<void>): Promise<void> => {
     setConfirmingRemove(null)
@@ -662,142 +697,54 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
       <div className="dsh-oauth-card-header">
         <span className="dsh-oauth-name">{flow.label}</span>
         <div className="dsh-oauth-header-actions">
-          <button
-            type="button"
-            className="dsh-oauth-text-action"
-            disabled={loginDisabled || running}
-            onClick={() => {
-              void run(async () => { await beginFlow(flow.key) })
-            }}
-          >
-            + {tr('addAccount')}
-          </button>
-          {configured && flow.accounts.length === 0 && !running && (
+          {running ? (
             <button
               type="button"
-              className="dsh-oauth-text-action"
-              disabled={logoutDisabled}
+              className="dsh-oauth-button"
+              data-size="sm"
+              disabled={disabled}
               onClick={() => {
-                void run(async () => { await logoutFlow(flow.key) })
+                void run(async () => { await cancelFlow(flow.key) })
               }}
             >
-              {tr('logout')}
+              {tr('cancel')}
             </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="dsh-oauth-text-action"
+                disabled={loginDisabled}
+                onClick={() => {
+                  void run(async () => { await beginFlow(flow.key) })
+                }}
+              >
+                + {tr('addAccount')}
+              </button>
+              {configured && flow.accounts.length === 0 && (
+                <button
+                  type="button"
+                  className="dsh-oauth-text-action"
+                  disabled={logoutDisabled}
+                  onClick={() => {
+                    void run(async () => { await logoutFlow(flow.key) })
+                  }}
+                >
+                  {tr('logout')}
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
 
-      {configured && flow.accounts.length === 0 && (email !== undefined || accountId !== undefined) && (
+      {showCredentialLine && (
         <AccountLine
           label={email ?? accountId ?? ''}
           mono={email === undefined}
           planType={planType}
           active
         />
-      )}
-
-      {running && (
-        <div className="dsh-oauth-status-row" role="status">
-          <span className="dsh-oauth-status-label">{tr('running')}</span>
-          {attempt.notice?.message !== undefined && attempt.notice.message !== '' && (
-            <span className="dsh-oauth-notice">{attempt.notice.message}</span>
-          )}
-        </div>
-      )}
-
-      {attempt.status === 'authorized' && (
-        <div role="status" className="dsh-oauth-feedback" data-tone="success">
-          {tr('authorizedFeedback')}
-        </div>
-      )}
-      {attempt.status === 'cancelled' && (
-        <div role="status" className="dsh-oauth-feedback">{tr('cancelledFeedback')}</div>
-      )}
-
-      {attempt.status === 'error' && attempt.error !== undefined && (
-        <div role="alert" className="dsh-oauth-error">{attempt.error}</div>
-      )}
-      {localError !== null && <div role="alert" className="dsh-oauth-error">{localError}</div>}
-
-      {running && pending?.kind === 'select' && (
-        <div className="dsh-oauth-field" role="group" aria-label={pending.message || tr('chooseMethod')}>
-          <span className="dsh-oauth-label">{pending.message || tr('chooseMethod')}</span>
-          <div className="dsh-oauth-options">
-            {pending.options?.map((option: PromptOption) => (
-              <button
-                key={option.id}
-                type="button"
-                disabled={disabled}
-                className="dsh-oauth-option"
-                onClick={() => {
-                  void run(async () => {
-                    await submitPrompt(flow.key, pending.id, option.id)
-                  })
-                }}
-              >
-                <span className="dsh-oauth-option-label">{option.label}</span>
-                {option.description !== undefined && (
-                  <span className="dsh-oauth-option-description">{option.description}</span>
-                )}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {running && attempt.notice?.url !== undefined && attempt.notice.code === undefined && (
-        <p className="dsh-oauth-guide">{tr('browserGuide')}</p>
-      )}
-      {running && attempt.notice?.url !== undefined && (
-        <Copyable value={attempt.notice.url} label={tr('authorizationLink')} />
-      )}
-      {running && attempt.notice?.code !== undefined && (
-        <Copyable value={attempt.notice.code} label={tr('deviceCode')} mono />
-      )}
-
-      {running && pending !== undefined && pending.kind !== 'select' && (
-        <form
-          className="dsh-oauth-field"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (busy || input.trim() === '') return
-            const value = input
-            void run(async () => {
-              await submitPrompt(flow.key, pending.id, value)
-            })
-          }}
-        >
-          <label className="dsh-oauth-label" htmlFor={inputId}>
-            {pending.message || tr('pasteLabel')}
-          </label>
-          <div className="dsh-oauth-input-row">
-            <input
-              id={inputId}
-              type={pending.kind === 'secret' ? 'password' : 'text'}
-              value={input}
-              placeholder={pending.placeholder ?? ''}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => { setInput(event.target.value) }}
-              className="dsh-oauth-input"
-            />
-            <button
-              type="submit"
-              disabled={busy || input.trim() === ''}
-              className="dsh-oauth-button"
-            >
-              {tr('submit')}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {running && pending === undefined && (
-        <span className="dsh-oauth-waiting" role="status">{tr('waiting')}</span>
-      )}
-
-      {otherSession && (
-        <div role="status" className="dsh-oauth-feedback">{tr('otherSessionInFlight')}</div>
       )}
 
       {flow.accounts.length > 0 && (
@@ -875,18 +822,115 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
         </div>
       )}
 
-      {running && (
-        <div className="dsh-oauth-actions">
-          <button
-            type="button"
-            className="dsh-oauth-button"
-            disabled={disabled}
-            onClick={() => {
-              void run(async () => { await cancelFlow(flow.key) })
-            }}
-          >
-            {tr('cancel')}
-          </button>
+      {hasLoginArea && (
+        <div className="dsh-oauth-login" data-divided={hasAccountSection ? 'true' : undefined}>
+          {running && (
+            <div className="dsh-oauth-status-row" role="status">
+              <span className="dsh-oauth-status-label">{tr('running')}</span>
+              {attempt.notice?.message !== undefined && attempt.notice.message !== '' && (
+                <span className="dsh-oauth-notice">{attempt.notice.message}</span>
+              )}
+            </div>
+          )}
+
+          {transientVisible && attempt.status === 'authorized' && (
+            <div role="status" className="dsh-oauth-feedback" data-tone="success">
+              {tr('authorizedFeedback')}
+            </div>
+          )}
+          {transientVisible && attempt.status === 'cancelled' && (
+            <div role="status" className="dsh-oauth-feedback">{tr('cancelledFeedback')}</div>
+          )}
+
+          {attempt.status === 'error' && attempt.error !== undefined && (
+            <div role="alert" className="dsh-oauth-error">{attempt.error}</div>
+          )}
+          {localError !== null && <div role="alert" className="dsh-oauth-error">{localError}</div>}
+
+          {running && pending?.kind === 'select' && (
+            <div
+              className="dsh-oauth-field"
+              role="group"
+              aria-label={pending.message || tr('chooseMethod')}
+            >
+              <span className="dsh-oauth-label">{pending.message || tr('chooseMethod')}</span>
+              <div className="dsh-oauth-options">
+                {pending.options?.map((option: PromptOption) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    disabled={disabled}
+                    className="dsh-oauth-option"
+                    onClick={() => {
+                      void run(async () => {
+                        await submitPrompt(flow.key, pending.id, option.id)
+                      })
+                    }}
+                  >
+                    <span className="dsh-oauth-option-label">{option.label}</span>
+                    {option.description !== undefined && (
+                      <span className="dsh-oauth-option-description">{option.description}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {running && attempt.notice?.url !== undefined && attempt.notice.code === undefined && (
+            <p className="dsh-oauth-guide">{tr('browserGuide')}</p>
+          )}
+          {running && attempt.notice?.url !== undefined && (
+            <Copyable value={attempt.notice.url} label={tr('authorizationLink')} />
+          )}
+          {running && attempt.notice?.code !== undefined && (
+            <Copyable value={attempt.notice.code} label={tr('deviceCode')} mono />
+          )}
+
+          {running && pending !== undefined && pending.kind !== 'select' && (
+            <form
+              className="dsh-oauth-field"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (busy || input.trim() === '') return
+                const value = input
+                void run(async () => {
+                  await submitPrompt(flow.key, pending.id, value)
+                })
+              }}
+            >
+              <label className="dsh-oauth-label" htmlFor={inputId}>
+                {pending.message || tr('pasteLabel')}
+              </label>
+              <div className="dsh-oauth-input-row">
+                <input
+                  id={inputId}
+                  type={pending.kind === 'secret' ? 'password' : 'text'}
+                  value={input}
+                  placeholder={pending.placeholder ?? ''}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => { setInput(event.target.value) }}
+                  className="dsh-oauth-input"
+                />
+                <button
+                  type="submit"
+                  disabled={busy || input.trim() === ''}
+                  className="dsh-oauth-button"
+                >
+                  {tr('submit')}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {running && pending === undefined && (
+            <span className="dsh-oauth-waiting" role="status">{tr('waiting')}</span>
+          )}
+
+          {otherSession && (
+            <div role="status" className="dsh-oauth-feedback">{tr('otherSessionInFlight')}</div>
+          )}
         </div>
       )}
     </div>
