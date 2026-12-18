@@ -10,8 +10,8 @@
  */
 import * as React from 'react'
 import type { AttemptSnapshot, FlowSummary, PromptOption } from '../shared/types.ts'
-import { beginFlow, cancelFlow, fetchFlows, logoutFlow, submitPrompt } from './api.ts'
-import { isLoginBlockedByOtherSession } from './flow-state.ts'
+import { beginFlow, cancelFlow, fetchFlows, logoutFlow, removeAccount, submitPrompt, switchAccount } from './api.ts'
+import { isAccountMutationBlocked, isLoginBlockedByOtherSession, shouldPollFlows } from './flow-state.ts'
 
 const PRIMARY_KEY = 'llm-pi-ai/openai-codex'
 const POLL_INTERVAL_MS = 800
@@ -39,7 +39,17 @@ const TEXT = {
   accountId: ['账号 ID', 'Account ID'],
   expiresAt: ['过期时间', 'Expires at'],
   login: ['登录', 'Sign in'],
-  logout: ['登出', 'Sign out'],
+  logout: ['退出当前', 'Sign out current'],
+  addAccount: ['添加账号', 'Add account'],
+  savedAccounts: ['已保存账号', 'Saved accounts'],
+  currentAccount: ['当前使用', 'Current'],
+  switchAccount: ['切换', 'Switch'],
+  removeAccount: ['删除', 'Remove'],
+  confirmRemove: ['确认删除', 'Confirm remove'],
+  mutationBlocked: [
+    '授权或切换进行中，暂时禁止操作',
+    'Authorization or switching is in progress — account actions are temporarily disabled.',
+  ],
   cancel: ['取消', 'Cancel'],
   submit: ['提交', 'Submit'],
   running: ['登录中…', 'Signing in…'],
@@ -66,7 +76,6 @@ const TEXT = {
   copyFailed: ['复制失败，请手动选择文本并复制。', 'Copy failed — select the text and copy it manually.'],
   pasteLabel: ['粘贴回调 URL 或授权码', 'Paste the callback URL or authorization code'],
   chooseMethod: ['选择登录方式', 'Choose a sign-in method'],
-  reLogin: ['重新登录', 'Sign in again'],
   submitFailed: ['操作失败', 'Action failed'],
 } as const satisfies Record<string, TextPair>
 type TextKey = keyof typeof TEXT
@@ -176,6 +185,18 @@ const styles = {
   },
   cardActions: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
   options: { display: 'flex', flexDirection: 'column', gap: 8 },
+  accountSection: { display: 'flex', flexDirection: 'column', gap: 8 },
+  accountHeading: { fontWeight: 500 },
+  accountList: { display: 'flex', flexDirection: 'column', gap: 8 },
+  accountRow: {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
+    padding: '8px 10px',
+    border: '0.5px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.25))',
+    borderRadius: 'var(--dsw-radius-md, 8px)',
+  },
+  accountInfo: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: '1 1 180px' },
+  accountTitle: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  accountActions: { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' },
   optionButton: {
     boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2,
     padding: '8px 12px', textAlign: 'left',
@@ -284,6 +305,7 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
   const [input, setInput] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const [localError, setLocalError] = React.useState<string | null>(null)
+  const [confirmingRemove, setConfirmingRemove] = React.useState<string | null>(null)
   const inputId = React.useId()
   const attempt: AttemptSnapshot = flow.attempt
   const pending = attempt.pendingPrompt
@@ -292,7 +314,10 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
   const configured = flow.credentialStatus.configured
   const disabled = busy
   const otherSession = isLoginBlockedByOtherSession(flow)
-  const loginDisabled = disabled || otherSession
+  const mutationBlocked = isAccountMutationBlocked(flow)
+  const loginDisabled = disabled || otherSession || flow.switching
+  const logoutDisabled = disabled || flow.switching
+  const accountControlsDisabled = busy || mutationBlocked
   const email = flow.credentialStatus.email
   const planType = flow.credentialStatus.planType
   const expiresAt = flow.credentialStatus.expiresAt
@@ -303,7 +328,14 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
     setLocalError(null)
   }, [promptId])
 
+  React.useEffect(() => {
+    if (confirmingRemove !== null && !flow.accounts.some(account => account.slotId === confirmingRemove)) {
+      setConfirmingRemove(null)
+    }
+  }, [confirmingRemove, flow.accounts])
+
   const run = async (action: () => Promise<void>): Promise<void> => {
+    setConfirmingRemove(null)
     setBusy(true)
     setLocalError(null)
     try {
@@ -468,6 +500,107 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
         <div role="status" style={styles.feedback}>{tr('otherSessionInFlight')}</div>
       )}
 
+      {flow.accounts.length > 0 && (
+        <div style={styles.accountSection} role="group" aria-label={tr('savedAccounts')}>
+          <span style={styles.accountHeading}>{tr('savedAccounts')} ({flow.accounts.length})</span>
+          <div style={styles.accountList}>
+            {flow.accounts.map((account) => {
+              const label = account.email ?? account.accountId ?? account.slotId
+              const accountExpired = account.expiresAt !== undefined && account.expiresAt < Date.now()
+              const switchDisabled = accountControlsDisabled || account.active
+              const confirming = confirmingRemove === account.slotId
+              return (
+                <div
+                  key={account.slotId}
+                  style={styles.accountRow}
+                  data-slot-id={account.slotId}
+                  data-active={account.active ? 'true' : 'false'}
+                >
+                  <div style={styles.accountInfo}>
+                    <div style={styles.accountTitle}>
+                      <code style={styles.inlineMono}>{label}</code>
+                      {account.planType !== undefined && (
+                        <span style={styles.planBadge} title={`${tr('planType')}: ${account.planType.toUpperCase()}`}>
+                          {account.planType.toUpperCase()}
+                        </span>
+                      )}
+                      {account.active && (
+                        <span style={{ ...styles.badge, color: 'var(--dsw-alias-state-business-primary, #2f6fed)' }} role="status">
+                          {tr('currentAccount')}
+                        </span>
+                      )}
+                    </div>
+                    <div style={styles.meta}>
+                      {account.email !== undefined && account.accountId !== undefined && (
+                        <span>
+                          {tr('accountId')}: <code style={styles.inlineMono}>{account.accountId}</code>
+                        </span>
+                      )}
+                      {account.expiresAt !== undefined && (
+                        <span>
+                          {tr('expiresAt')}: {formatExpires(account.expiresAt)}
+                          {accountExpired && <> <span style={styles.expired}>{tr('expiredRefresh')}</span></>}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div style={styles.accountActions}>
+                    <button
+                      type="button"
+                      disabled={switchDisabled}
+                      style={{ ...styles.button, height: 30, padding: '0 10px', fontSize: 12, opacity: switchDisabled ? 0.55 : 1 }}
+                      onClick={() => {
+                        void run(async () => { await switchAccount(flow.key, account.slotId) })
+                      }}
+                    >
+                      {tr('switchAccount')}
+                    </button>
+                    {confirming ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={accountControlsDisabled}
+                          style={{
+                            ...styles.button, height: 30, padding: '0 10px', fontSize: 12,
+                            color: 'var(--dsw-alias-state-danger, #c62828)',
+                            opacity: accountControlsDisabled ? 0.55 : 1,
+                          }}
+                          onClick={() => {
+                            void run(async () => { await removeAccount(flow.key, account.slotId) })
+                          }}
+                        >
+                          {tr('confirmRemove')}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          style={{ ...styles.button, height: 30, padding: '0 10px', fontSize: 12, opacity: busy ? 0.55 : 1 }}
+                          onClick={() => { setConfirmingRemove(null) }}
+                        >
+                          {tr('cancel')}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={accountControlsDisabled}
+                        style={{ ...styles.button, height: 30, padding: '0 10px', fontSize: 12, opacity: accountControlsDisabled ? 0.55 : 1 }}
+                        onClick={() => { setConfirmingRemove(account.slotId) }}
+                      >
+                        {tr('removeAccount')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+          {mutationBlocked && (
+            <div role="status" style={styles.feedback}>{tr('mutationBlocked')}</div>
+          )}
+        </div>
+      )}
+
       <div style={styles.cardActions}>
         {running ? (
           <button
@@ -484,23 +617,23 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
           <>
             <button
               type="button"
-              disabled={disabled}
-              style={{ ...styles.button, opacity: disabled ? 0.55 : 1 }}
+              disabled={loginDisabled}
+              style={primaryButtonStyle(loginDisabled)}
+              onClick={() => {
+                void run(async () => { await beginFlow(flow.key) })
+              }}
+            >
+              {tr('addAccount')}
+            </button>
+            <button
+              type="button"
+              disabled={logoutDisabled}
+              style={{ ...styles.button, opacity: logoutDisabled ? 0.55 : 1 }}
               onClick={() => {
                 void run(async () => { await logoutFlow(flow.key) })
               }}
             >
               {tr('logout')}
-            </button>
-            <button
-              type="button"
-              disabled={loginDisabled}
-              style={{ ...styles.button, opacity: loginDisabled ? 0.55 : 1 }}
-              onClick={() => {
-                void run(async () => { await beginFlow(flow.key) })
-              }}
-            >
-              {tr('reLogin')}
             </button>
           </>
         ) : (
@@ -550,12 +683,12 @@ export function OAuthSection(): React.ReactElement {
     void refresh()
   }, [refresh])
 
-  const hasRunning = flows.some(flow => flow.attempt.status === 'running')
+  const polling = shouldPollFlows(flows)
   React.useEffect(() => {
-    if (!hasRunning) return
+    if (!polling) return
     const timer = window.setInterval(() => { void refresh() }, POLL_INTERVAL_MS)
     return () => { window.clearInterval(timer) }
-  }, [hasRunning, refresh])
+  }, [polling, refresh])
 
   const primary = flows.find(flow => flow.key === PRIMARY_KEY)
   const others = flows.filter(flow => flow.key !== PRIMARY_KEY)

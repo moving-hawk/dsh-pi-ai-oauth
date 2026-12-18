@@ -1,5 +1,10 @@
 // src/host/bridge.ts
+import { createHash, randomBytes } from "node:crypto";
+var PI_AI_SCOPE = "llm-pi-ai";
 var PRIMARY_FLOW_KEY = "llm-pi-ai/openai-codex";
+var VAULT_SCOPE = "pi-ai-oauth";
+var KEY_SEGMENT_PATTERN = /^[a-z][a-z0-9-]*$/;
+var SLOT_ID_PATTERN = /^[a-z0-9]{4,32}$/;
 var BridgeError = class extends Error {
   code;
   status;
@@ -14,7 +19,28 @@ function isPlainRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function isPiAiKey(key) {
-  return /^llm-pi-ai\/[^/\s]+$/.test(key);
+  const segments = key.split("/");
+  return segments.length === 2 && segments[0] === PI_AI_SCOPE && segments[1] !== void 0 && KEY_SEGMENT_PATTERN.test(segments[1]);
+}
+function isValidSlotId(slotId) {
+  return SLOT_ID_PATTERN.test(slotId);
+}
+function isValidCredentialKey(key) {
+  const segments = key.split("/");
+  return segments.length === 2 && segments.every((segment) => KEY_SEGMENT_PATTERN.test(segment));
+}
+function providerOf(key) {
+  return key.slice(PI_AI_SCOPE.length + 1);
+}
+function vaultKeyFor(provider, slotId) {
+  return `${VAULT_SCOPE}/${provider}-${slotId}`;
+}
+function parseVaultSlotId(vaultKey, provider) {
+  if (!isValidCredentialKey(vaultKey)) return void 0;
+  const prefix = `${VAULT_SCOPE}/${provider}-`;
+  if (!vaultKey.startsWith(prefix)) return void 0;
+  const slotId = vaultKey.slice(prefix.length);
+  return SLOT_ID_PATTERN.test(slotId) ? slotId : void 0;
 }
 function abortError(message = "The operation was aborted") {
   const error = new Error(message);
@@ -80,10 +106,50 @@ function sanitizeCredential(record) {
   }
   return status;
 }
+function findMatchingSlot(status, slots) {
+  if (status.accountId !== void 0) {
+    const match = slots.find((slot) => slot.status.accountId === status.accountId);
+    if (match !== void 0) return match;
+  }
+  if (status.email !== void 0) {
+    const match = slots.find((slot) => slot.status.email === status.email);
+    if (match !== void 0) return match;
+  }
+  if (status.accountId === void 0 && status.email === void 0) {
+    const match = slots.find((slot) => slot.status.accountId === void 0 && slot.status.email === void 0);
+    if (match !== void 0) return match;
+  }
+  return void 0;
+}
+function identityKey(record) {
+  const status = sanitizeCredential(record);
+  if (status.accountId !== void 0) return `account:${status.accountId}`;
+  if (status.email !== void 0) return `email:${status.email}`;
+  try {
+    return `payload:${JSON.stringify(record.payload ?? null)}`;
+  } catch {
+    return "payload:unserializable";
+  }
+}
+function slotIdFor(identity) {
+  return createHash("sha256").update(identity).digest("hex").slice(0, 8);
+}
+function savedAccountFor(slot, activeSlotId) {
+  const account = { slotId: slot.slotId, active: slot.slotId === activeSlotId };
+  if (slot.status.accountId !== void 0) account.accountId = slot.status.accountId;
+  if (slot.status.email !== void 0) account.email = slot.status.email;
+  if (slot.status.planType !== void 0) account.planType = slot.status.planType;
+  if (slot.status.expiresAt !== void 0) account.expiresAt = slot.status.expiresAt;
+  return account;
+}
 var OAuthBridge = class {
   authorization;
   credentials;
   attempts = /* @__PURE__ */ new Map();
+  /** Keys whose account mutation (switch/remove/logout) is currently in progress. */
+  busyKeys = /* @__PURE__ */ new Set();
+  /** Per-key tail of the serialized vault write-back chain. */
+  vaultSyncChains = /* @__PURE__ */ new Map();
   promptSeq = 0;
   constructor(deps) {
     this.authorization = deps.authorization;
@@ -98,13 +164,16 @@ var OAuthBridge = class {
     const entries = this.authorization.list().filter((entry) => isPiAiKey(entry.key) && entry.methods.some((method) => method.id === "oauth"));
     const summaries = [];
     for (const entry of entries) {
+      const { credentialStatus, accounts } = await this.readAccountState(entry.key);
       summaries.push({
         key: entry.key,
         label: entry.label,
         methods: entry.methods.map((method) => ({ id: method.id, label: method.label })),
         inFlight: entry.inFlight,
-        credentialStatus: await this.readCredentialStatus(entry.key),
-        attempt: this.snapshot(entry.key)
+        credentialStatus,
+        attempt: this.snapshot(entry.key),
+        accounts,
+        switching: this.busyKeys.has(entry.key)
       });
     }
     summaries.sort((a, b) => Number(b.key === PRIMARY_FLOW_KEY) - Number(a.key === PRIMARY_FLOW_KEY));
@@ -131,6 +200,9 @@ var OAuthBridge = class {
     const selected = method ?? flow.methods[0]?.id;
     if (selected === void 0) {
       throw new BridgeError("NO_METHOD", `The authorization flow for "${key}" offers no method.`, 400);
+    }
+    if (this.busyKeys.has(key)) {
+      throw new BridgeError("ACCOUNT_BUSY", `An account operation for "${key}" is already running.`, 409);
     }
     if (this.attempts.get(key)?.active === true || flow.inFlight) {
       throw new BridgeError("ALREADY_IN_FLIGHT", `An authorization attempt for "${key}" is already running.`, 409);
@@ -185,15 +257,77 @@ var OAuthBridge = class {
     this.authorization.cancel(key);
   }
   /**
-   * Cancel any running attempt and delete the stored credential record.
+   * Sign out of the currently active account: cancel any running attempt,
+   * back up the latest active grant into its vault slot, then clear the active
+   * credential key. Saved vault accounts are kept.
    * @param key - credential key to sign out.
+   * @throws {BridgeError} 409 when another account operation for `key` is running.
    */
   async logout(key) {
     this.assertPiAiKey(key);
-    this.cancel(key);
-    await this.credentials.deleteRecord(key);
-    const attempt = this.attempts.get(key);
-    if (attempt !== void 0 && !attempt.active) this.attempts.delete(key);
+    await this.withKeyLock(key, async () => {
+      this.cancel(key);
+      await this.syncActiveToVault(key);
+      await this.credentials.deleteRecord(key);
+      const attempt = this.attempts.get(key);
+      if (attempt !== void 0 && !attempt.active) this.attempts.delete(key);
+    });
+  }
+  /**
+   * Switch the active credential key to a saved vault account. The current
+   * active grant is backed up first so a rotated refresh token is not lost.
+   * @param key - `llm-pi-ai/<provider>` credential key.
+   * @param slotId - saved account slot id from `FlowSummary.accounts`.
+   * @throws {BridgeError} 400 for an invalid key/slot, 404 for a missing slot,
+   *   409 while authorizing or another account operation holds the key.
+   */
+  async switchAccount(key, slotId) {
+    this.assertPiAiKey(key);
+    this.assertSlotId(slotId);
+    await this.withKeyLock(key, async () => {
+      this.assertKeyIdle(key);
+      const provider = providerOf(key);
+      const targetKey = vaultKeyFor(provider, slotId);
+      const target = await this.credentials.readRecord(targetKey);
+      if (target === void 0 || target.kind !== "grant") {
+        throw new BridgeError("NO_ACCOUNT", `No saved account "${slotId}" exists for "${key}".`, 404);
+      }
+      await this.syncActiveToVault(key);
+      const latest = await this.credentials.readRecord(targetKey);
+      if (latest === void 0 || latest.kind !== "grant") {
+        throw new BridgeError("NO_ACCOUNT", `No saved account "${slotId}" exists for "${key}".`, 404);
+      }
+      await this.credentials.modifyRecord(key, async () => latest);
+    });
+  }
+  /**
+   * Delete a saved vault account; when it is the active account, clear the
+   * active credential key too.
+   * @param key - `llm-pi-ai/<provider>` credential key.
+   * @param slotId - saved account slot id from `FlowSummary.accounts`.
+   * @throws {BridgeError} 400 for an invalid key/slot, 404 for a missing slot,
+   *   409 while authorizing or another account operation holds the key.
+   */
+  async removeAccount(key, slotId) {
+    this.assertPiAiKey(key);
+    this.assertSlotId(slotId);
+    await this.withKeyLock(key, async () => {
+      this.assertKeyIdle(key);
+      const provider = providerOf(key);
+      const targetKey = vaultKeyFor(provider, slotId);
+      const target = await this.credentials.readRecord(targetKey);
+      if (target === void 0 || target.kind !== "grant") {
+        throw new BridgeError("NO_ACCOUNT", `No saved account "${slotId}" exists for "${key}".`, 404);
+      }
+      const active = await this.credentials.readRecord(key);
+      const slots = await this.listVaultSlots(provider);
+      if (!slots.some((slot) => slot.slotId === slotId)) {
+        slots.push({ slotId, key: targetKey, record: target, status: sanitizeCredential(target) });
+      }
+      const activeSlotId = active !== void 0 && active.kind === "grant" ? findMatchingSlot(sanitizeCredential(active), slots)?.slotId : void 0;
+      await this.credentials.deleteRecord(targetKey);
+      if (activeSlotId === slotId) await this.credentials.deleteRecord(key);
+    });
   }
   /** Cancel every running attempt (called when the plugin unloads). */
   dispose() {
@@ -214,12 +348,150 @@ var OAuthBridge = class {
       throw new BridgeError("BAD_KEY", `"${key}" is not a llm-pi-ai credential key.`, 400);
     }
   }
-  async readCredentialStatus(key) {
-    try {
-      return sanitizeCredential(await this.credentials.readRecord(key));
-    } catch {
-      return { configured: false };
+  assertSlotId(slotId) {
+    if (!isValidSlotId(slotId)) {
+      throw new BridgeError("BAD_SLOT_ID", `"${slotId}" is not a valid account slot id.`, 400);
     }
+  }
+  /** Refuse switch/remove while any authorization attempt for `key` is running. */
+  assertKeyIdle(key) {
+    if (this.authorization.describe(key)?.inFlight === true || this.attempts.get(key)?.active === true) {
+      throw new BridgeError("AUTHORIZATION_IN_FLIGHT", `An authorization attempt for "${key}" is in progress.`, 409);
+    }
+  }
+  /** Per-key mutex rejecting overlapping switch/remove/logout operations. */
+  withKeyLock(key, action) {
+    if (this.busyKeys.has(key)) {
+      return Promise.reject(new BridgeError("ACCOUNT_BUSY", `Another account operation for "${key}" is already running.`, 409));
+    }
+    this.busyKeys.add(key);
+    let result;
+    try {
+      result = action();
+    } catch (error) {
+      this.busyKeys.delete(key);
+      throw error;
+    }
+    return Promise.resolve(result).finally(() => {
+      this.busyKeys.delete(key);
+    });
+  }
+  /** Read one flow's sanitized active status and the saved vault accounts. */
+  async readAccountState(key) {
+    let activeRecord;
+    let credentialStatus;
+    try {
+      activeRecord = await this.credentials.readRecord(key);
+      credentialStatus = sanitizeCredential(activeRecord);
+    } catch {
+      activeRecord = void 0;
+      credentialStatus = { configured: false };
+    }
+    const provider = providerOf(key);
+    let slots = [];
+    try {
+      slots = await this.listVaultSlots(provider);
+    } catch {
+      slots = [];
+    }
+    let activeSlotId;
+    if (activeRecord !== void 0 && activeRecord.kind === "grant") {
+      const match = findMatchingSlot(credentialStatus, slots);
+      if (match !== void 0) {
+        activeSlotId = match.slotId;
+      } else if (!this.busyKeys.has(key)) {
+        try {
+          const created = await this.createVaultSlot(provider, activeRecord, new Set(slots.map((slot) => slot.slotId)));
+          if (created !== void 0) {
+            activeSlotId = created.slotId;
+            slots.push(created);
+          }
+        } catch {
+        }
+      }
+    }
+    const accounts = slots.map((slot) => savedAccountFor(slot, activeSlotId)).sort((a, b) => Number(b.active) - Number(a.active));
+    return { credentialStatus, accounts };
+  }
+  /** Read every grant-backed vault slot for `provider`. */
+  async listVaultSlots(provider) {
+    const entries = await this.credentials.listRecords();
+    const slots = [];
+    for (const entry of entries) {
+      if (entry.kind !== "grant") continue;
+      const slotId = parseVaultSlotId(entry.key, provider);
+      if (slotId === void 0) continue;
+      let record;
+      try {
+        record = await this.credentials.readRecord(entry.key);
+      } catch {
+        continue;
+      }
+      if (record === void 0 || record.kind !== "grant") continue;
+      slots.push({ slotId, key: entry.key, record, status: sanitizeCredential(record) });
+    }
+    return slots;
+  }
+  /**
+   * Create a vault slot for `record`. The preferred slot id is derived from
+   * the account identity so concurrent adoptions converge on one slot; random
+   * ids are only a collision fallback.
+   */
+  async createVaultSlot(provider, record, used) {
+    const identity = identityKey(record);
+    const tryCreate = async (slotId) => {
+      const key = vaultKeyFor(provider, slotId);
+      let wrote = false;
+      let stored;
+      await this.credentials.modifyRecord(key, async (current) => {
+        if (current !== void 0 && identityKey(current) !== identity) return void 0;
+        wrote = true;
+        stored = record;
+        return record;
+      });
+      if (!wrote) return void 0;
+      const result = stored ?? record;
+      return { slotId, key, record: result, status: sanitizeCredential(result) };
+    };
+    const preferred = slotIdFor(identity);
+    if (!used.has(preferred)) {
+      const created = await tryCreate(preferred);
+      if (created !== void 0) return created;
+    }
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const slotId = randomBytes(4).toString("hex");
+      if (used.has(slotId) || slotId === preferred) continue;
+      const created = await tryCreate(slotId);
+      if (created !== void 0) return created;
+    }
+    throw new BridgeError("VAULT_SLOT_ID_EXHAUSTED", "Could not allocate a new account slot id.", 500);
+  }
+  /**
+   * Back up the active grant for `key` into its vault slot (matched by account
+   * id, then email; a new slot otherwise) so a rotated refresh token is kept.
+   * Write-backs for one key are serialized so a sync left over from a cancelled
+   * attempt cannot interleave with, and overwrite, a logout or switch.
+   */
+  syncActiveToVault(key) {
+    const previous = this.vaultSyncChains.get(key) ?? Promise.resolve();
+    const run = previous.catch(() => void 0).then(() => this.syncActiveToVaultNow(key));
+    const tracked = run.finally(() => {
+      if (this.vaultSyncChains.get(key) === tracked) this.vaultSyncChains.delete(key);
+    });
+    this.vaultSyncChains.set(key, tracked);
+    return tracked;
+  }
+  async syncActiveToVaultNow(key) {
+    const provider = providerOf(key);
+    const active = await this.credentials.readRecord(key);
+    if (active === void 0 || active.kind !== "grant") return;
+    const slots = await this.listVaultSlots(provider);
+    const match = findMatchingSlot(sanitizeCredential(active), slots);
+    if (match !== void 0) {
+      await this.credentials.modifyRecord(match.key, async () => active);
+      return;
+    }
+    await this.createVaultSlot(provider, active, new Set(slots.map((slot) => slot.slotId)));
   }
   snapshot(key) {
     const attempt = this.attempts.get(key);
@@ -241,14 +513,22 @@ var OAuthBridge = class {
       prompt: (prompt) => this.ask(attempt, prompt)
     };
     try {
-      const outcome = await this.authorization.begin({
-        key,
-        method,
-        interaction,
-        signal: attempt.controller.signal
-      });
-      attempt.status = attempt.controller.signal.aborted ? "cancelled" : outcome.status;
+      await this.syncActiveToVault(key);
       delete attempt.error;
+      if (attempt.controller.signal.aborted) {
+        attempt.status = "cancelled";
+      } else {
+        const outcome = await this.authorization.begin({
+          key,
+          method,
+          interaction,
+          signal: attempt.controller.signal
+        });
+        attempt.status = attempt.controller.signal.aborted ? "cancelled" : outcome.status;
+        if (outcome.status === "authorized" && !attempt.controller.signal.aborted) {
+          await this.syncActiveToVault(key);
+        }
+      }
     } catch (error) {
       if (attempt.controller.signal.aborted || isAbortError(error)) {
         attempt.status = "cancelled";
@@ -449,6 +729,26 @@ function apply(ctx) {
         const body = await readObjectBody(req);
         const request = { key: readString(body, "key") };
         await bridge.logout(request.key);
+        sendJson(res, 200, { ok: true });
+      });
+      register("/accounts/switch", async (req, res) => {
+        if (!requireMethod(req, res, "POST")) return;
+        const body = await readObjectBody(req);
+        const request = {
+          key: readString(body, "key"),
+          slotId: readString(body, "slotId")
+        };
+        await bridge.switchAccount(request.key, request.slotId);
+        sendJson(res, 200, { ok: true });
+      });
+      register("/accounts/remove", async (req, res) => {
+        if (!requireMethod(req, res, "POST")) return;
+        const body = await readObjectBody(req);
+        const request = {
+          key: readString(body, "key"),
+          slotId: readString(body, "slotId")
+        };
+        await bridge.removeAccount(request.key, request.slotId);
         sendJson(res, 200, { ok: true });
       });
     } catch (error) {

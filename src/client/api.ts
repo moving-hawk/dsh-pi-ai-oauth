@@ -8,6 +8,7 @@
  */
 import type {
   AttemptSnapshot, BeginRequest, CancelRequest, FlowsResponse, FlowSummary, LogoutRequest, OkResponse, PromptRequest,
+  RemoveAccountRequest, SwitchAccountRequest,
 } from '../shared/types.ts'
 
 const API_BASE = '/api/pi-ai-oauth'
@@ -107,4 +108,24 @@ export async function cancelFlow(key: string): Promise<void> {
 export async function logoutFlow(key: string): Promise<void> {
   const body: LogoutRequest = { key }
   await postJson<OkResponse>('/logout', body)
+}
+
+/**
+ * Switch the active credential key to one saved vault account.
+ * @param key - `llm-pi-ai/<provider>` credential key.
+ * @param slotId - saved account slot id from `FlowSummary.accounts`.
+ */
+export async function switchAccount(key: string, slotId: string): Promise<void> {
+  const body: SwitchAccountRequest = { key, slotId }
+  await postJson<OkResponse>('/accounts/switch', body)
+}
+
+/**
+ * Delete a saved vault account (and clear the active key when it was active).
+ * @param key - `llm-pi-ai/<provider>` credential key.
+ * @param slotId - saved account slot id from `FlowSummary.accounts`.
+ */
+export async function removeAccount(key: string, slotId: string): Promise<void> {
+  const body: RemoveAccountRequest = { key, slotId }
+  await postJson<OkResponse>('/accounts/remove', body)
 }

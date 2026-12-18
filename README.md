@@ -17,7 +17,8 @@ DSH 内置的 `@deepseek-ai/dsh-llm-pi-ai`（基于 `@earendil-works/pi-ai`）�
 
 1. **启用模型路由**：在 DSH 官方 **Settings → Models** 点击 `+ 添加模型提供商`，选择内置 `openai-codex`。
 2. **完成 OAuth 登录**：在 Settings 左侧导航进入本插件新增的 **OAuth 登录** 分节，点击 **OpenAI Codex → 登录**，选择浏览器授权（支持本地 `1455` 回调与手动粘贴降级）或无头设备码（`device_code`）。
-3. **直接使用**：无需重启，回到聊天框模型选择器即可直接选用 `openai-codex` 下的模型发起对话。
+3. **多账号管理**：登录成功后的账号会去重保存到 Vault 槽位；已登录时点击 **添加账号** 登录其他账号，在 **已保存账号** 列表中 **切换** / **删除**，**退出当前** 仅清空活跃凭据。
+4. **直接使用**：无需重启，回到聊天框模型选择器即可直接选用 `openai-codex` 下的模型发起对话。
 
 ## 文档导航
 
@@ -32,4 +33,3 @@ DSH 内置的 `@deepseek-ai/dsh-llm-pi-ai`（基于 `@earendil-works/pi-ai`）�
 ## 许可证与声明
 
 本项目基于 [MIT License](<./LICENSE>) 开源。本插件为社区独立项目，与 OpenAI 及 DeepSeek 无官方隶属关系；OAuth 认证流程与凭据存储均由用户本地运行的 DeepSeek Harness 及其内置模块托管。
-

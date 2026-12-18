@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "OAuth 登录",
-    "description": "在 Settings 中新增 OAuth 登录分节，为内置 llm-pi-ai 提供商（如 OpenAI Codex）完成授权：复制浏览器授权链接（不会自动弹窗）或使用设备码，手动粘贴回调 URL，查看脱敏的账号与过期时间，取消进行中的登录，或登出。需先在 Settings → Models 中启用对应提供商，才能在对话中选用其模型。"
+    "description": "在 Settings 中新增 OAuth 登录分节，为内置 llm-pi-ai 提供商（如 OpenAI Codex）完成授权：复制浏览器授权链接（不会自动弹窗）或使用设备码，手动粘贴回调 URL，查看脱敏的账号与过期时间，保存多个账号并切换或删除，取消进行中的登录，或退出当前账号。需先在 Settings → Models 中启用对应提供商，才能在对话中选用其模型。"
   }
 }

@@ -98,6 +98,26 @@ export interface FlowSummary {
   credentialStatus: CredentialStatus
   /** Attempt state, including terminal outcomes for this key. */
   attempt: AttemptSnapshot
+  /** Sanitized saved accounts for this flow, active first. Never carries a token. */
+  accounts: SavedAccount[]
+  /** Whether an account switch/remove/logout is currently mutating this key. */
+  switching: boolean
+}
+
+/** Sanitized, saved account entry stored in the `pi-ai-oauth/*` vault. */
+export interface SavedAccount {
+  /** Vault slot id (lowercase hex). */
+  slotId: string
+  /** Account identifier carried by the grant, when present. */
+  accountId?: string
+  /** Display-only account email decoded from the grant, when present. */
+  email?: string
+  /** Display-only plan type decoded from the grant, when present. */
+  planType?: string
+  /** Grant expiry as epoch milliseconds, when present. */
+  expiresAt?: number
+  /** Whether this is the account currently backing the active credential key. */
+  active: boolean
 }
 
 /** Response body of `GET /api/pi-ai-oauth/flows`. */
@@ -126,6 +146,18 @@ export interface CancelRequest {
 /** Request body of `POST /api/pi-ai-oauth/logout`. */
 export interface LogoutRequest {
   key: string
+}
+
+/** Request body of `POST /api/pi-ai-oauth/accounts/switch`. */
+export interface SwitchAccountRequest {
+  key: string
+  slotId: string
+}
+
+/** Request body of `POST /api/pi-ai-oauth/accounts/remove`. */
+export interface RemoveAccountRequest {
+  key: string
+  slotId: string
 }
 
 /** Successful acknowledgement response. */

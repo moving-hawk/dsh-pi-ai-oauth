@@ -11,7 +11,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { BridgeError, OAuthBridge } from './bridge.ts'
 import type { AuthorizationServiceLike, CredentialsServiceLike } from './bridge.ts'
 import type {
-  CancelRequest, ErrorResponse, FlowsResponse, LogoutRequest, OkResponse, PromptRequest,
+  CancelRequest, ErrorResponse, FlowsResponse, LogoutRequest, OkResponse, PromptRequest, RemoveAccountRequest,
+  SwitchAccountRequest,
 } from '../shared/types.ts'
 
 /** Required DSH services; the property name is the real `ctx.webServer` service, not `webserver`. */
@@ -189,6 +190,28 @@ export function apply(ctx: HostContext): void {
         const body = await readObjectBody(req)
         const request: LogoutRequest = { key: readString(body, 'key') }
         await bridge.logout(request.key)
+        sendJson(res, 200, { ok: true } satisfies OkResponse)
+      })
+
+      register('/accounts/switch', async (req, res) => {
+        if (!requireMethod(req, res, 'POST')) return
+        const body = await readObjectBody(req)
+        const request: SwitchAccountRequest = {
+          key: readString(body, 'key'),
+          slotId: readString(body, 'slotId'),
+        }
+        await bridge.switchAccount(request.key, request.slotId)
+        sendJson(res, 200, { ok: true } satisfies OkResponse)
+      })
+
+      register('/accounts/remove', async (req, res) => {
+        if (!requireMethod(req, res, 'POST')) return
+        const body = await readObjectBody(req)
+        const request: RemoveAccountRequest = {
+          key: readString(body, 'key'),
+          slotId: readString(body, 'slotId'),
+        }
+        await bridge.removeAccount(request.key, request.slotId)
         sendJson(res, 200, { ok: true } satisfies OkResponse)
       })
     } catch (error) {

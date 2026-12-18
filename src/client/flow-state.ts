@@ -16,3 +16,27 @@ import type { FlowSummary } from '../shared/types.ts'
 export function isLoginBlockedByOtherSession(flow: FlowSummary): boolean {
   return flow.inFlight && flow.attempt.status !== 'running'
 }
+
+/**
+ * Whether account switch/remove buttons must be disabled: an authorization
+ * attempt (this page's or another session's) or an account mutation is in
+ * progress for the key.
+ * @param flow - flow summary from `GET /api/pi-ai-oauth/flows`.
+ * @returns true while switching/removing saved accounts is forbidden.
+ */
+export function isAccountMutationBlocked(flow: FlowSummary): boolean {
+  return flow.inFlight || flow.attempt.status === 'running' || flow.switching
+}
+
+/**
+ * Whether the page must keep polling flows: a local authorization attempt,
+ * another session's authorization, or an account mutation may still change
+ * the key's usability when it settles elsewhere.
+ * @param flows - flow summaries from `GET /api/pi-ai-oauth/flows`.
+ * @returns true while any flow is running, in flight externally, or switching.
+ */
+export function shouldPollFlows(flows: readonly FlowSummary[]): boolean {
+  return flows.some(flow => (
+    flow.attempt.status === 'running' || flow.inFlight || flow.switching
+  ))
+}

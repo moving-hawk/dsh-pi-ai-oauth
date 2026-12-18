@@ -20,7 +20,7 @@ Host Plugin (src/host/ -> dist/host/index.js)
     ├──▶ ctx.authorization (list / begin / cancel)
     │         └──▶ @deepseek-ai/dsh-llm-pi-ai ──▶ @earendil-works/pi-ai (openai-codex)
     │
-    └──▶ ctx.credentials (readRecord / deleteRecord)
+    └──▶ ctx.credentials (readRecord / listRecords / modifyRecord / deleteRecord)
               └──▶ DSH 结构化凭据存储 (GrantRecord，非 .env)
 ```
 
@@ -44,6 +44,7 @@ Host Plugin (src/host/ -> dist/host/index.js)
 - 枚举 `ctx.authorization.list()` 中的 `llm-pi-ai/*` OAuth 流（默认聚焦并置顶 `llm-pi-ai/openai-codex`）。
 - 完整支持 `openai-codex` 的双登录模式（`browser` 回调 + `manual_code` 降级、`device_code` 设备码）。
 - 展示脱敏登录状态（已登录/未登录、`accountId`、过期时间）、支持取消进行中的登录及登出。
+- 多账号凭据仓库：登录成功后按 `accountId` / `email` 去重保存到 `pi-ai-oauth/<provider>-<slotId>` 槽位，支持已保存账号列表、手动切换与删除；老用户已有活跃凭据自动收纳，切换/登录前回写最新 `GrantRecord` 防止 refresh token 轮换丢失。
 
 ### MVP 非目标（后续按需扩展）
 - **不修改 `cordis.patch.yml`**：模型路由启用完全交由官方 **Settings → Models** 完成，不引入 `ctx.configEditor` 写操作。

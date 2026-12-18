@@ -134,10 +134,24 @@ window.__ModuleLoader__.load({
         const body = { key };
         await postJson("/logout", body);
       }
+      async function switchAccount(key, slotId) {
+        const body = { key, slotId };
+        await postJson("/accounts/switch", body);
+      }
+      async function removeAccount(key, slotId) {
+        const body = { key, slotId };
+        await postJson("/accounts/remove", body);
+      }
 
       // src/client/flow-state.ts
       function isLoginBlockedByOtherSession(flow) {
         return flow.inFlight && flow.attempt.status !== "running";
+      }
+      function isAccountMutationBlocked(flow) {
+        return flow.inFlight || flow.attempt.status === "running" || flow.switching;
+      }
+      function shouldPollFlows(flows) {
+        return flows.some((flow) => flow.attempt.status === "running" || flow.inFlight || flow.switching);
       }
 
       // src/client/OAuthSection.tsx
@@ -165,7 +179,17 @@ window.__ModuleLoader__.load({
         accountId: ["\u8D26\u53F7 ID", "Account ID"],
         expiresAt: ["\u8FC7\u671F\u65F6\u95F4", "Expires at"],
         login: ["\u767B\u5F55", "Sign in"],
-        logout: ["\u767B\u51FA", "Sign out"],
+        logout: ["\u9000\u51FA\u5F53\u524D", "Sign out current"],
+        addAccount: ["\u6DFB\u52A0\u8D26\u53F7", "Add account"],
+        savedAccounts: ["\u5DF2\u4FDD\u5B58\u8D26\u53F7", "Saved accounts"],
+        currentAccount: ["\u5F53\u524D\u4F7F\u7528", "Current"],
+        switchAccount: ["\u5207\u6362", "Switch"],
+        removeAccount: ["\u5220\u9664", "Remove"],
+        confirmRemove: ["\u786E\u8BA4\u5220\u9664", "Confirm remove"],
+        mutationBlocked: [
+          "\u6388\u6743\u6216\u5207\u6362\u8FDB\u884C\u4E2D\uFF0C\u6682\u65F6\u7981\u6B62\u64CD\u4F5C",
+          "Authorization or switching is in progress \u2014 account actions are temporarily disabled."
+        ],
         cancel: ["\u53D6\u6D88", "Cancel"],
         submit: ["\u63D0\u4EA4", "Submit"],
         running: ["\u767B\u5F55\u4E2D\u2026", "Signing in\u2026"],
@@ -192,7 +216,6 @@ window.__ModuleLoader__.load({
         copyFailed: ["\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C\u5E76\u590D\u5236\u3002", "Copy failed \u2014 select the text and copy it manually."],
         pasteLabel: ["\u7C98\u8D34\u56DE\u8C03 URL \u6216\u6388\u6743\u7801", "Paste the callback URL or authorization code"],
         chooseMethod: ["\u9009\u62E9\u767B\u5F55\u65B9\u5F0F", "Choose a sign-in method"],
-        reLogin: ["\u91CD\u65B0\u767B\u5F55", "Sign in again"],
         submitFailed: ["\u64CD\u4F5C\u5931\u8D25", "Action failed"]
       };
       function isChinese() {
@@ -335,6 +358,22 @@ window.__ModuleLoader__.load({
         },
         cardActions: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" },
         options: { display: "flex", flexDirection: "column", gap: 8 },
+        accountSection: { display: "flex", flexDirection: "column", gap: 8 },
+        accountHeading: { fontWeight: 500 },
+        accountList: { display: "flex", flexDirection: "column", gap: 8 },
+        accountRow: {
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          flexWrap: "wrap",
+          padding: "8px 10px",
+          border: "0.5px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.25))",
+          borderRadius: "var(--dsw-radius-md, 8px)"
+        },
+        accountInfo: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0, flex: "1 1 180px" },
+        accountTitle: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" },
+        accountActions: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" },
         optionButton: {
           boxSizing: "border-box",
           display: "flex",
@@ -432,6 +471,7 @@ window.__ModuleLoader__.load({
         const [input, setInput] = React2.useState("");
         const [busy, setBusy] = React2.useState(false);
         const [localError, setLocalError] = React2.useState(null);
+        const [confirmingRemove, setConfirmingRemove] = React2.useState(null);
         const inputId = React2.useId();
         const attempt = flow.attempt;
         const pending = attempt.pendingPrompt;
@@ -440,7 +480,10 @@ window.__ModuleLoader__.load({
         const configured = flow.credentialStatus.configured;
         const disabled = busy;
         const otherSession = isLoginBlockedByOtherSession(flow);
-        const loginDisabled = disabled || otherSession;
+        const mutationBlocked = isAccountMutationBlocked(flow);
+        const loginDisabled = disabled || otherSession || flow.switching;
+        const logoutDisabled = disabled || flow.switching;
+        const accountControlsDisabled = busy || mutationBlocked;
         const email = flow.credentialStatus.email;
         const planType = flow.credentialStatus.planType;
         const expiresAt = flow.credentialStatus.expiresAt;
@@ -449,7 +492,13 @@ window.__ModuleLoader__.load({
           setInput("");
           setLocalError(null);
         }, [promptId]);
+        React2.useEffect(() => {
+          if (confirmingRemove !== null && !flow.accounts.some((account) => account.slotId === confirmingRemove)) {
+            setConfirmingRemove(null);
+          }
+        }, [confirmingRemove, flow.accounts]);
         const run = async (action) => {
+          setConfirmingRemove(null);
           setBusy(true);
           setLocalError(null);
           try {
@@ -524,7 +573,78 @@ window.__ModuleLoader__.load({
             },
             tr("submit")
           ))
-        ), running && pending === void 0 && /* @__PURE__ */ React2.createElement("span", { style: styles.waiting, role: "status" }, tr("waiting")), otherSession && /* @__PURE__ */ React2.createElement("div", { role: "status", style: styles.feedback }, tr("otherSessionInFlight")), /* @__PURE__ */ React2.createElement("div", { style: styles.cardActions }, running ? /* @__PURE__ */ React2.createElement(
+        ), running && pending === void 0 && /* @__PURE__ */ React2.createElement("span", { style: styles.waiting, role: "status" }, tr("waiting")), otherSession && /* @__PURE__ */ React2.createElement("div", { role: "status", style: styles.feedback }, tr("otherSessionInFlight")), flow.accounts.length > 0 && /* @__PURE__ */ React2.createElement("div", { style: styles.accountSection, role: "group", "aria-label": tr("savedAccounts") }, /* @__PURE__ */ React2.createElement("span", { style: styles.accountHeading }, tr("savedAccounts"), " (", flow.accounts.length, ")"), /* @__PURE__ */ React2.createElement("div", { style: styles.accountList }, flow.accounts.map((account) => {
+          const label = account.email ?? account.accountId ?? account.slotId;
+          const accountExpired = account.expiresAt !== void 0 && account.expiresAt < Date.now();
+          const switchDisabled = accountControlsDisabled || account.active;
+          const confirming = confirmingRemove === account.slotId;
+          return /* @__PURE__ */ React2.createElement(
+            "div",
+            {
+              key: account.slotId,
+              style: styles.accountRow,
+              "data-slot-id": account.slotId,
+              "data-active": account.active ? "true" : "false"
+            },
+            /* @__PURE__ */ React2.createElement("div", { style: styles.accountInfo }, /* @__PURE__ */ React2.createElement("div", { style: styles.accountTitle }, /* @__PURE__ */ React2.createElement("code", { style: styles.inlineMono }, label), account.planType !== void 0 && /* @__PURE__ */ React2.createElement("span", { style: styles.planBadge, title: `${tr("planType")}: ${account.planType.toUpperCase()}` }, account.planType.toUpperCase()), account.active && /* @__PURE__ */ React2.createElement("span", { style: { ...styles.badge, color: "var(--dsw-alias-state-business-primary, #2f6fed)" }, role: "status" }, tr("currentAccount"))), /* @__PURE__ */ React2.createElement("div", { style: styles.meta }, account.email !== void 0 && account.accountId !== void 0 && /* @__PURE__ */ React2.createElement("span", null, tr("accountId"), ": ", /* @__PURE__ */ React2.createElement("code", { style: styles.inlineMono }, account.accountId)), account.expiresAt !== void 0 && /* @__PURE__ */ React2.createElement("span", null, tr("expiresAt"), ": ", formatExpires(account.expiresAt), accountExpired && /* @__PURE__ */ React2.createElement(React2.Fragment, null, " ", /* @__PURE__ */ React2.createElement("span", { style: styles.expired }, tr("expiredRefresh")))))),
+            /* @__PURE__ */ React2.createElement("div", { style: styles.accountActions }, /* @__PURE__ */ React2.createElement(
+              "button",
+              {
+                type: "button",
+                disabled: switchDisabled,
+                style: { ...styles.button, height: 30, padding: "0 10px", fontSize: 12, opacity: switchDisabled ? 0.55 : 1 },
+                onClick: () => {
+                  void run(async () => {
+                    await switchAccount(flow.key, account.slotId);
+                  });
+                }
+              },
+              tr("switchAccount")
+            ), confirming ? /* @__PURE__ */ React2.createElement(React2.Fragment, null, /* @__PURE__ */ React2.createElement(
+              "button",
+              {
+                type: "button",
+                disabled: accountControlsDisabled,
+                style: {
+                  ...styles.button,
+                  height: 30,
+                  padding: "0 10px",
+                  fontSize: 12,
+                  color: "var(--dsw-alias-state-danger, #c62828)",
+                  opacity: accountControlsDisabled ? 0.55 : 1
+                },
+                onClick: () => {
+                  void run(async () => {
+                    await removeAccount(flow.key, account.slotId);
+                  });
+                }
+              },
+              tr("confirmRemove")
+            ), /* @__PURE__ */ React2.createElement(
+              "button",
+              {
+                type: "button",
+                disabled: busy,
+                style: { ...styles.button, height: 30, padding: "0 10px", fontSize: 12, opacity: busy ? 0.55 : 1 },
+                onClick: () => {
+                  setConfirmingRemove(null);
+                }
+              },
+              tr("cancel")
+            )) : /* @__PURE__ */ React2.createElement(
+              "button",
+              {
+                type: "button",
+                disabled: accountControlsDisabled,
+                style: { ...styles.button, height: 30, padding: "0 10px", fontSize: 12, opacity: accountControlsDisabled ? 0.55 : 1 },
+                onClick: () => {
+                  setConfirmingRemove(account.slotId);
+                }
+              },
+              tr("removeAccount")
+            ))
+          );
+        })), mutationBlocked && /* @__PURE__ */ React2.createElement("div", { role: "status", style: styles.feedback }, tr("mutationBlocked"))), /* @__PURE__ */ React2.createElement("div", { style: styles.cardActions }, running ? /* @__PURE__ */ React2.createElement(
           "button",
           {
             type: "button",
@@ -541,8 +661,21 @@ window.__ModuleLoader__.load({
           "button",
           {
             type: "button",
-            disabled,
-            style: { ...styles.button, opacity: disabled ? 0.55 : 1 },
+            disabled: loginDisabled,
+            style: primaryButtonStyle(loginDisabled),
+            onClick: () => {
+              void run(async () => {
+                await beginFlow(flow.key);
+              });
+            }
+          },
+          tr("addAccount")
+        ), /* @__PURE__ */ React2.createElement(
+          "button",
+          {
+            type: "button",
+            disabled: logoutDisabled,
+            style: { ...styles.button, opacity: logoutDisabled ? 0.55 : 1 },
             onClick: () => {
               void run(async () => {
                 await logoutFlow(flow.key);
@@ -550,19 +683,6 @@ window.__ModuleLoader__.load({
             }
           },
           tr("logout")
-        ), /* @__PURE__ */ React2.createElement(
-          "button",
-          {
-            type: "button",
-            disabled: loginDisabled,
-            style: { ...styles.button, opacity: loginDisabled ? 0.55 : 1 },
-            onClick: () => {
-              void run(async () => {
-                await beginFlow(flow.key);
-              });
-            }
-          },
-          tr("reLogin")
         )) : /* @__PURE__ */ React2.createElement(
           "button",
           {
@@ -605,16 +725,16 @@ window.__ModuleLoader__.load({
         React2.useEffect(() => {
           void refresh();
         }, [refresh]);
-        const hasRunning = flows.some((flow) => flow.attempt.status === "running");
+        const polling = shouldPollFlows(flows);
         React2.useEffect(() => {
-          if (!hasRunning) return;
+          if (!polling) return;
           const timer = window.setInterval(() => {
             void refresh();
           }, POLL_INTERVAL_MS);
           return () => {
             window.clearInterval(timer);
           };
-        }, [hasRunning, refresh]);
+        }, [polling, refresh]);
         const primary = flows.find((flow) => flow.key === PRIMARY_KEY);
         const others = flows.filter((flow) => flow.key !== PRIMARY_KEY);
         return /* @__PURE__ */ React2.createElement("section", { style: styles.section, "aria-label": tr("sectionTitle") }, /* @__PURE__ */ React2.createElement("header", { style: styles.header }, /* @__PURE__ */ React2.createElement("h2", { style: styles.title }, tr("sectionTitle")), /* @__PURE__ */ React2.createElement("p", { style: styles.description }, tr("sectionDescription")), /* @__PURE__ */ React2.createElement("p", { style: styles.description }, tr("modelsHint"))), error !== null && /* @__PURE__ */ React2.createElement("div", { role: "alert", style: styles.error }, tr("loadFailed"), ": ", error, " ", /* @__PURE__ */ React2.createElement(
