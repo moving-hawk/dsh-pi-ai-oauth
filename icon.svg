@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="OAuth sign-in">
   <defs>
-    <linearGradient id="oauth-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#2f6fed"/>
-      <stop offset="1" stop-color="#0d3fa8"/>
+    <linearGradient id="oauth-key-grad" x1="14" y1="14" x2="50" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="55%" stop-color="#4A7BF7"/>
+      <stop offset="100%" stop-color="#7B6EF6"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="14" fill="url(#oauth-bg)"/>
-  <circle cx="40" cy="24" r="7" fill="none" stroke="#ffffff" stroke-width="5"/>
-  <path d="M35 29 20 44m0 0v-5h5m-1 1v-5h5" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path fill="url(#oauth-key-grad)" fill-rule="evenodd" d="M39.5 14a10.5 10.5 0 1 0 0 21 10.5 10.5 0 0 0 0-21Zm0 6a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Z"/>
+  <path d="M32.4 31.6 17 47m0 0v-5.2m0 5.2h5.2m1.8-7 3.8 3.8" fill="none" stroke="url(#oauth-key-grad)" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

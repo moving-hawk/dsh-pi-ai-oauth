@@ -1,13 +1,15 @@
 /**
  * Client entry for `@local/dsh-pi-ai-oauth`.
  *
- * Registers the OAuth page into the safe, list-typed `settings.section` slot.
+ * Registers the OAuth page into the safe, list-typed `settings.section` slot
+ * and its nav glyph into `settings.section.icon` under the same entry id.
  * The bundle only requires `react` from the browser module table; everything
  * else is self-contained.
  *
  * @module dsh-pi-ai-oauth/src/client
  */
 import type { ComponentType } from 'react'
+import { OAuthIcon } from './OAuthIcon.tsx'
 import { OAuthSection, sectionLabel } from './OAuthSection.tsx'
 
 interface SettingsSectionOptions {
@@ -17,9 +19,22 @@ interface SettingsSectionOptions {
   label?: string | (() => string)
 }
 
+interface SettingsSectionIconOptions {
+  name: 'settings.section.icon'
+  id: string
+  order?: number
+  label?: string | (() => string)
+}
+
+interface SettingsSectionIconProps {
+  size: number
+  active: boolean
+}
+
 interface ClientSlots {
-  inject(key: 'settings.section', callback: () => () => void): () => void
+  inject(key: 'settings.section' | 'settings.section.icon', callback: () => () => void): () => void
   register(options: SettingsSectionOptions, component: ComponentType<Record<string, never>>): () => void
+  register(options: SettingsSectionIconOptions, component: ComponentType<SettingsSectionIconProps>): () => void
 }
 
 interface ClientContext {
@@ -40,4 +55,9 @@ export function apply(ctx: ClientContext): void {
     order: 30,
     label: sectionLabel,
   }, OAuthSection))
+  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+    name: 'settings.section.icon',
+    id: 'dsh-pi-ai-oauth',
+    order: 30,
+  }, OAuthIcon))
 }

@@ -44,8 +44,31 @@ window.__ModuleLoader__.load({
         inject: () => inject
       });
 
-      // src/client/OAuthSection.tsx
+      // src/client/OAuthIcon.tsx
       var React = __toESM(__require("react"), 1);
+      function OAuthIcon({ size }) {
+        return /* @__PURE__ */ React.createElement(
+          "svg",
+          {
+            width: size,
+            height: size,
+            viewBox: "0 0 16 16",
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: 1.3,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+            "aria-hidden": "true"
+          },
+          /* @__PURE__ */ React.createElement("circle", { cx: "11.25", cy: "4.75", r: "2.75" }),
+          /* @__PURE__ */ React.createElement("path", { d: "M9.25 6.75 2.75 13.25" }),
+          /* @__PURE__ */ React.createElement("path", { d: "M5.75 10.25 4.25 8.75" }),
+          /* @__PURE__ */ React.createElement("path", { d: "M3.75 12.25 2.25 10.75" })
+        );
+      }
+
+      // src/client/OAuthSection.tsx
+      var React2 = __toESM(__require("react"), 1);
 
       // src/client/api.ts
       var API_BASE = "/api/pi-ai-oauth";
@@ -337,10 +360,10 @@ window.__ModuleLoader__.load({
         return configured ? { ...styles.badge, color: "var(--dsw-alias-state-business-primary, #2f6fed)" } : { ...styles.badge, color: "var(--dsw-alias-label-tertiary, #6b7280)" };
       }
       function Copyable({ value, label, mono = false }) {
-        const [copied, setCopied] = React.useState(false);
-        const [failed, setFailed] = React.useState(false);
-        const timer = React.useRef(void 0);
-        React.useEffect(() => {
+        const [copied, setCopied] = React2.useState(false);
+        const [failed, setFailed] = React2.useState(false);
+        const timer = React2.useRef(void 0);
+        React2.useEffect(() => {
           setCopied(false);
           setFailed(false);
           return () => {
@@ -368,7 +391,7 @@ window.__ModuleLoader__.load({
             setFailed(true);
           }
         };
-        return /* @__PURE__ */ React.createElement("div", { style: styles.field }, /* @__PURE__ */ React.createElement("span", { style: styles.label }, label), /* @__PURE__ */ React.createElement("div", { style: styles.inputRow }, /* @__PURE__ */ React.createElement(
+        return /* @__PURE__ */ React2.createElement("div", { style: styles.field }, /* @__PURE__ */ React2.createElement("span", { style: styles.label }, label), /* @__PURE__ */ React2.createElement("div", { style: styles.inputRow }, /* @__PURE__ */ React2.createElement(
           "input",
           {
             readOnly: true,
@@ -379,7 +402,7 @@ window.__ModuleLoader__.load({
               event.currentTarget.select();
             }
           }
-        ), /* @__PURE__ */ React.createElement(
+        ), /* @__PURE__ */ React2.createElement(
           "button",
           {
             type: "button",
@@ -389,13 +412,13 @@ window.__ModuleLoader__.load({
             }
           },
           copied ? tr("copied") : tr("copy")
-        )), failed && /* @__PURE__ */ React.createElement("span", { role: "alert", style: styles.error }, tr("copyFailed")));
+        )), failed && /* @__PURE__ */ React2.createElement("span", { role: "alert", style: styles.error }, tr("copyFailed")));
       }
       function FlowCard({ flow, onChanged }) {
-        const [input, setInput] = React.useState("");
-        const [busy, setBusy] = React.useState(false);
-        const [localError, setLocalError] = React.useState(null);
-        const inputId = React.useId();
+        const [input, setInput] = React2.useState("");
+        const [busy, setBusy] = React2.useState(false);
+        const [localError, setLocalError] = React2.useState(null);
+        const inputId = React2.useId();
         const attempt = flow.attempt;
         const pending = attempt.pendingPrompt;
         const promptId = pending?.id;
@@ -406,7 +429,7 @@ window.__ModuleLoader__.load({
         const loginDisabled = disabled || otherSession;
         const expiresAt = flow.credentialStatus.expiresAt;
         const expired = expiresAt !== void 0 && expiresAt < Date.now();
-        React.useEffect(() => {
+        React2.useEffect(() => {
           setInput("");
           setLocalError(null);
         }, [promptId]);
@@ -426,14 +449,14 @@ window.__ModuleLoader__.load({
           ...styles.primaryButton,
           opacity: disabledButton ? 0.55 : 1
         });
-        return /* @__PURE__ */ React.createElement("div", { style: styles.card, "data-flow-key": flow.key, "data-attempt-status": attempt.status }, /* @__PURE__ */ React.createElement("div", { style: styles.cardHeader }, /* @__PURE__ */ React.createElement("div", { style: styles.nameBlock }, /* @__PURE__ */ React.createElement("span", { style: styles.name }, flow.label), /* @__PURE__ */ React.createElement("span", { style: styles.key }, flow.key)), /* @__PURE__ */ React.createElement("span", { style: badgeStyle(configured), role: "status" }, configured ? tr("signedIn") : tr("signedOut"))), configured && (flow.credentialStatus.accountId !== void 0 || flow.credentialStatus.expiresAt !== void 0) && /* @__PURE__ */ React.createElement("div", { style: styles.meta }, flow.credentialStatus.accountId !== void 0 && /* @__PURE__ */ React.createElement("span", null, tr("accountId"), ": ", /* @__PURE__ */ React.createElement("code", { style: styles.inlineMono }, flow.credentialStatus.accountId)), expiresAt !== void 0 && /* @__PURE__ */ React.createElement("span", null, tr("expiresAt"), ": ", formatExpires(expiresAt), expired && /* @__PURE__ */ React.createElement(React.Fragment, null, " ", /* @__PURE__ */ React.createElement("span", { style: styles.expired }, tr("expiredRefresh"))))), running && /* @__PURE__ */ React.createElement("div", { style: styles.statusRow, role: "status" }, /* @__PURE__ */ React.createElement("span", { style: styles.statusLabel }, tr("running")), attempt.notice?.message !== void 0 && attempt.notice.message !== "" && /* @__PURE__ */ React.createElement("span", { style: styles.notice }, attempt.notice.message)), attempt.status === "authorized" && /* @__PURE__ */ React.createElement(
+        return /* @__PURE__ */ React2.createElement("div", { style: styles.card, "data-flow-key": flow.key, "data-attempt-status": attempt.status }, /* @__PURE__ */ React2.createElement("div", { style: styles.cardHeader }, /* @__PURE__ */ React2.createElement("div", { style: styles.nameBlock }, /* @__PURE__ */ React2.createElement("span", { style: styles.name }, flow.label), /* @__PURE__ */ React2.createElement("span", { style: styles.key }, flow.key)), /* @__PURE__ */ React2.createElement("span", { style: badgeStyle(configured), role: "status" }, configured ? tr("signedIn") : tr("signedOut"))), configured && (flow.credentialStatus.accountId !== void 0 || flow.credentialStatus.expiresAt !== void 0) && /* @__PURE__ */ React2.createElement("div", { style: styles.meta }, flow.credentialStatus.accountId !== void 0 && /* @__PURE__ */ React2.createElement("span", null, tr("accountId"), ": ", /* @__PURE__ */ React2.createElement("code", { style: styles.inlineMono }, flow.credentialStatus.accountId)), expiresAt !== void 0 && /* @__PURE__ */ React2.createElement("span", null, tr("expiresAt"), ": ", formatExpires(expiresAt), expired && /* @__PURE__ */ React2.createElement(React2.Fragment, null, " ", /* @__PURE__ */ React2.createElement("span", { style: styles.expired }, tr("expiredRefresh"))))), running && /* @__PURE__ */ React2.createElement("div", { style: styles.statusRow, role: "status" }, /* @__PURE__ */ React2.createElement("span", { style: styles.statusLabel }, tr("running")), attempt.notice?.message !== void 0 && attempt.notice.message !== "" && /* @__PURE__ */ React2.createElement("span", { style: styles.notice }, attempt.notice.message)), attempt.status === "authorized" && /* @__PURE__ */ React2.createElement(
           "div",
           {
             role: "status",
             style: { ...styles.feedback, color: "var(--dsw-alias-state-business-primary, #2f6fed)" }
           },
           tr("authorizedFeedback")
-        ), attempt.status === "cancelled" && /* @__PURE__ */ React.createElement("div", { role: "status", style: styles.feedback }, tr("cancelledFeedback")), attempt.status === "error" && attempt.error !== void 0 && /* @__PURE__ */ React.createElement("div", { role: "alert", style: styles.error }, attempt.error), localError !== null && /* @__PURE__ */ React.createElement("div", { role: "alert", style: styles.error }, localError), running && pending?.kind === "select" && /* @__PURE__ */ React.createElement("div", { style: styles.field, role: "group", "aria-label": pending.message || tr("chooseMethod") }, /* @__PURE__ */ React.createElement("span", { style: styles.label }, pending.message || tr("chooseMethod")), /* @__PURE__ */ React.createElement("div", { style: styles.options }, pending.options?.map((option) => /* @__PURE__ */ React.createElement(
+        ), attempt.status === "cancelled" && /* @__PURE__ */ React2.createElement("div", { role: "status", style: styles.feedback }, tr("cancelledFeedback")), attempt.status === "error" && attempt.error !== void 0 && /* @__PURE__ */ React2.createElement("div", { role: "alert", style: styles.error }, attempt.error), localError !== null && /* @__PURE__ */ React2.createElement("div", { role: "alert", style: styles.error }, localError), running && pending?.kind === "select" && /* @__PURE__ */ React2.createElement("div", { style: styles.field, role: "group", "aria-label": pending.message || tr("chooseMethod") }, /* @__PURE__ */ React2.createElement("span", { style: styles.label }, pending.message || tr("chooseMethod")), /* @__PURE__ */ React2.createElement("div", { style: styles.options }, pending.options?.map((option) => /* @__PURE__ */ React2.createElement(
           "button",
           {
             key: option.id,
@@ -446,9 +469,9 @@ window.__ModuleLoader__.load({
               });
             }
           },
-          /* @__PURE__ */ React.createElement("span", { style: styles.optionLabel }, option.label),
-          option.description !== void 0 && /* @__PURE__ */ React.createElement("span", { style: styles.optionDescription }, option.description)
-        )))), running && attempt.notice?.url !== void 0 && attempt.notice.code === void 0 && /* @__PURE__ */ React.createElement("p", { style: styles.guide }, tr("browserGuide")), running && attempt.notice?.url !== void 0 && /* @__PURE__ */ React.createElement(Copyable, { value: attempt.notice.url, label: tr("authorizationLink") }), running && attempt.notice?.code !== void 0 && /* @__PURE__ */ React.createElement(Copyable, { value: attempt.notice.code, label: tr("deviceCode"), mono: true }), running && pending !== void 0 && pending.kind !== "select" && /* @__PURE__ */ React.createElement(
+          /* @__PURE__ */ React2.createElement("span", { style: styles.optionLabel }, option.label),
+          option.description !== void 0 && /* @__PURE__ */ React2.createElement("span", { style: styles.optionDescription }, option.description)
+        )))), running && attempt.notice?.url !== void 0 && attempt.notice.code === void 0 && /* @__PURE__ */ React2.createElement("p", { style: styles.guide }, tr("browserGuide")), running && attempt.notice?.url !== void 0 && /* @__PURE__ */ React2.createElement(Copyable, { value: attempt.notice.url, label: tr("authorizationLink") }), running && attempt.notice?.code !== void 0 && /* @__PURE__ */ React2.createElement(Copyable, { value: attempt.notice.code, label: tr("deviceCode"), mono: true }), running && pending !== void 0 && pending.kind !== "select" && /* @__PURE__ */ React2.createElement(
           "form",
           {
             style: styles.field,
@@ -461,8 +484,8 @@ window.__ModuleLoader__.load({
               });
             }
           },
-          /* @__PURE__ */ React.createElement("label", { style: styles.label, htmlFor: inputId }, pending.message || tr("pasteLabel")),
-          /* @__PURE__ */ React.createElement("div", { style: styles.inputRow }, /* @__PURE__ */ React.createElement(
+          /* @__PURE__ */ React2.createElement("label", { style: styles.label, htmlFor: inputId }, pending.message || tr("pasteLabel")),
+          /* @__PURE__ */ React2.createElement("div", { style: styles.inputRow }, /* @__PURE__ */ React2.createElement(
             "input",
             {
               id: inputId,
@@ -476,7 +499,7 @@ window.__ModuleLoader__.load({
               },
               style: styles.input
             }
-          ), /* @__PURE__ */ React.createElement(
+          ), /* @__PURE__ */ React2.createElement(
             "button",
             {
               type: "submit",
@@ -485,7 +508,7 @@ window.__ModuleLoader__.load({
             },
             tr("submit")
           ))
-        ), running && pending === void 0 && /* @__PURE__ */ React.createElement("span", { style: styles.waiting, role: "status" }, tr("waiting")), otherSession && /* @__PURE__ */ React.createElement("div", { role: "status", style: styles.feedback }, tr("otherSessionInFlight")), /* @__PURE__ */ React.createElement("div", { style: styles.cardActions }, running ? /* @__PURE__ */ React.createElement(
+        ), running && pending === void 0 && /* @__PURE__ */ React2.createElement("span", { style: styles.waiting, role: "status" }, tr("waiting")), otherSession && /* @__PURE__ */ React2.createElement("div", { role: "status", style: styles.feedback }, tr("otherSessionInFlight")), /* @__PURE__ */ React2.createElement("div", { style: styles.cardActions }, running ? /* @__PURE__ */ React2.createElement(
           "button",
           {
             type: "button",
@@ -498,7 +521,7 @@ window.__ModuleLoader__.load({
             }
           },
           tr("cancel")
-        ) : configured ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+        ) : configured ? /* @__PURE__ */ React2.createElement(React2.Fragment, null, /* @__PURE__ */ React2.createElement(
           "button",
           {
             type: "button",
@@ -511,7 +534,7 @@ window.__ModuleLoader__.load({
             }
           },
           tr("logout")
-        ), /* @__PURE__ */ React.createElement(
+        ), /* @__PURE__ */ React2.createElement(
           "button",
           {
             type: "button",
@@ -524,7 +547,7 @@ window.__ModuleLoader__.load({
             }
           },
           tr("reLogin")
-        )) : /* @__PURE__ */ React.createElement(
+        )) : /* @__PURE__ */ React2.createElement(
           "button",
           {
             type: "button",
@@ -540,17 +563,17 @@ window.__ModuleLoader__.load({
         )));
       }
       function OAuthSection() {
-        const [flows, setFlows] = React.useState([]);
-        const [loading, setLoading] = React.useState(true);
-        const [error, setError] = React.useState(null);
-        const alive = React.useRef(true);
-        React.useEffect(() => {
+        const [flows, setFlows] = React2.useState([]);
+        const [loading, setLoading] = React2.useState(true);
+        const [error, setError] = React2.useState(null);
+        const alive = React2.useRef(true);
+        React2.useEffect(() => {
           alive.current = true;
           return () => {
             alive.current = false;
           };
         }, []);
-        const refresh = React.useCallback(async () => {
+        const refresh = React2.useCallback(async () => {
           try {
             const next = await fetchFlows();
             if (!alive.current) return;
@@ -563,11 +586,11 @@ window.__ModuleLoader__.load({
             if (alive.current) setLoading(false);
           }
         }, []);
-        React.useEffect(() => {
+        React2.useEffect(() => {
           void refresh();
         }, [refresh]);
         const hasRunning = flows.some((flow) => flow.attempt.status === "running");
-        React.useEffect(() => {
+        React2.useEffect(() => {
           if (!hasRunning) return;
           const timer = window.setInterval(() => {
             void refresh();
@@ -578,7 +601,7 @@ window.__ModuleLoader__.load({
         }, [hasRunning, refresh]);
         const primary = flows.find((flow) => flow.key === PRIMARY_KEY);
         const others = flows.filter((flow) => flow.key !== PRIMARY_KEY);
-        return /* @__PURE__ */ React.createElement("section", { style: styles.section, "aria-label": tr("sectionTitle") }, /* @__PURE__ */ React.createElement("header", { style: styles.header }, /* @__PURE__ */ React.createElement("h2", { style: styles.title }, tr("sectionTitle")), /* @__PURE__ */ React.createElement("p", { style: styles.description }, tr("sectionDescription")), /* @__PURE__ */ React.createElement("p", { style: styles.description }, tr("modelsHint"))), error !== null && /* @__PURE__ */ React.createElement("div", { role: "alert", style: styles.error }, tr("loadFailed"), ": ", error, " ", /* @__PURE__ */ React.createElement(
+        return /* @__PURE__ */ React2.createElement("section", { style: styles.section, "aria-label": tr("sectionTitle") }, /* @__PURE__ */ React2.createElement("header", { style: styles.header }, /* @__PURE__ */ React2.createElement("h2", { style: styles.title }, tr("sectionTitle")), /* @__PURE__ */ React2.createElement("p", { style: styles.description }, tr("sectionDescription")), /* @__PURE__ */ React2.createElement("p", { style: styles.description }, tr("modelsHint"))), error !== null && /* @__PURE__ */ React2.createElement("div", { role: "alert", style: styles.error }, tr("loadFailed"), ": ", error, " ", /* @__PURE__ */ React2.createElement(
           "button",
           {
             type: "button",
@@ -588,7 +611,7 @@ window.__ModuleLoader__.load({
             }
           },
           tr("retry")
-        )), loading && flows.length === 0 && error === null && /* @__PURE__ */ React.createElement("span", { role: "status", style: styles.waiting }, tr("loading")), primary !== void 0 && /* @__PURE__ */ React.createElement(FlowCard, { flow: primary, onChanged: refresh }), others.length > 0 && /* @__PURE__ */ React.createElement("details", { style: styles.details }, /* @__PURE__ */ React.createElement("summary", { style: styles.summary }, tr("otherProviders"), " (", others.length, ")"), /* @__PURE__ */ React.createElement("div", { style: styles.otherList }, others.map((flow) => /* @__PURE__ */ React.createElement(FlowCard, { key: flow.key, flow, onChanged: refresh })))), !loading && error === null && flows.length === 0 && /* @__PURE__ */ React.createElement("span", { style: styles.waiting }, tr("noFlows")));
+        )), loading && flows.length === 0 && error === null && /* @__PURE__ */ React2.createElement("span", { role: "status", style: styles.waiting }, tr("loading")), primary !== void 0 && /* @__PURE__ */ React2.createElement(FlowCard, { flow: primary, onChanged: refresh }), others.length > 0 && /* @__PURE__ */ React2.createElement("details", { style: styles.details }, /* @__PURE__ */ React2.createElement("summary", { style: styles.summary }, tr("otherProviders"), " (", others.length, ")"), /* @__PURE__ */ React2.createElement("div", { style: styles.otherList }, others.map((flow) => /* @__PURE__ */ React2.createElement(FlowCard, { key: flow.key, flow, onChanged: refresh })))), !loading && error === null && flows.length === 0 && /* @__PURE__ */ React2.createElement("span", { style: styles.waiting }, tr("noFlows")));
       }
 
       // src/client/index.ts
@@ -600,6 +623,11 @@ window.__ModuleLoader__.load({
           order: 30,
           label: sectionLabel
         }, OAuthSection));
+        ctx.slots.inject("settings.section.icon", () => ctx.slots.register({
+          name: "settings.section.icon",
+          id: "dsh-pi-ai-oauth",
+          order: 30
+        }, OAuthIcon));
       }
       return __toCommonJS(index_exports);
     })();

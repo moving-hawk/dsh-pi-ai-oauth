@@ -117,6 +117,24 @@ const clientExports = registration.factory((id) => {
 assert(typeof clientExports.apply === 'function', 'client factory exports no apply()')
 assert(Array.isArray(clientExports.inject) && clientExports.inject.includes('slots'), 'client plugin must inject slots')
 
+// Smoke-test apply(): the OAuth section and its nav icon must pair up by id.
+const registrations = []
+clientExports.apply({
+  slots: {
+    inject(_key, callback) { callback(); return () => {} },
+    register(options, component) {
+      registrations.push({ options, component })
+      return () => {}
+    },
+  },
+})
+const section = registrations.find(entry => entry.options.name === 'settings.section')
+const icon = registrations.find(entry => entry.options.name === 'settings.section.icon')
+assert(section !== undefined, 'client apply() registers no settings.section')
+assert(icon !== undefined, 'client apply() registers no settings.section.icon')
+assert(icon.options.id === section.options.id, 'settings.section.icon id must equal the settings.section id')
+assert(typeof icon.component === 'function', 'settings.section.icon registrant is not a component')
+
 console.log(`built ${path.relative(root, hostOut)} (${(await stat(hostOut)).size} bytes)`)
 console.log(`built ${path.relative(root, clientOut)} (${Buffer.byteLength(wrappedClient)} bytes)`)
 console.log('client external modules:', externalRequests.join(', '))
