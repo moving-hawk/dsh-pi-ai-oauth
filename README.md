@@ -28,3 +28,8 @@ DSH 内置的 `@deepseek-ai/dsh-llm-pi-ai`（基于 `@earendil-works/pi-ai`）�
 | [docs/architecture.md](<./docs/architecture.md>) | 整体分层、核心设计取舍、MVP 边界与插件包目录结构 |
 | [docs/subsystems/oauth-bridge.md](<./docs/subsystems/oauth-bridge.md>) | Host ↔ Client 桥接状态机、HTTP API 契约、交互序列与安全脱敏规则 |
 | [docs/user/usage.md](<./docs/user/usage.md>) | 安装启用步骤、浏览器/设备码登录操作指南与常见排障 |
+
+## 许可证与声明
+
+本项目基于 [MIT License](<./LICENSE>) 开源。本插件为社区独立项目，与 OpenAI 及 DeepSeek 无官方隶属关系；OAuth 认证流程与凭据存储均由用户本地运行的 DeepSeek Harness 及其内置模块托管。
+
