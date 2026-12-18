@@ -1,0 +1,54 @@
+# OAuth 桥接子系统（Host ↔ Client）
+
+> **Owns**: Host 侧登录尝试（Attempt）状态机、`/api/pi-ai-oauth/*` HTTP 接口契约、`openai-codex` 交互序列映射及凭据脱敏规则。
+
+## 1. `openai-codex` 交互序列
+
+`dsh-llm-pi-ai` 将 `@earendil-works/pi-ai` 的 `AuthEvent` / `AuthPrompt` 映射为 `ctx.authorization` 的 `notify` / `prompt`。`llm-pi-ai/openai-codex` 一次完整登录依次产生以下交互：
+
+1. **模式选择**：`prompt({ kind: 'select', message, options: [{ id: 'browser', ... }, { id: 'device_code', ... }] })`
+2. **分支 A — 浏览器授权（`browser`）**：
+   - `notify({ message, url })`：授权链接（`https://auth.openai.com/oauth/authorize?...`）。**Client 侧禁止自动弹窗（不调用 `window.open`）**，直接展示链接文本并提供一键复制按钮，由用户自行复制到浏览器打开。
+   - 并发 `prompt({ kind: 'text', message, placeholder, signal })`：手动粘贴回调 URL / `code` 的降级输入框，与本地 `127.0.0.1:1455/auth/callback` 回调服务器竞态。
+   - 若浏览器回调先完成，底层会触发该 `prompt.signal` abort；Host 必须监听 `prompt.signal` 并立即清除挂起的 `pendingPrompt`，避免前端残留输入框。
+3. **分支 B — 设备码授权（`device_code`）**：
+   - `notify({ message, url: 'https://auth.openai.com/codex/device', code })`：展示用户设备码与验证链接，后台自动轮询直至授权完成、超时或取消。
+
+## 2. Host 侧 Attempt 状态机
+
+Host 内存中按 `key`（如 `llm-pi-ai/openai-codex`）维护最多一个活跃 `Attempt`（与 `ctx.authorization` 的单 key 单并发语义一致）：
+
+```text
+idle ──(POST /begin)──▶ running
+                          ├── on notify(notice) ──▶ 更新 attempt.notice
+                          ├── on prompt(p)      ──▶ 设置 attempt.pendingPrompt，挂起 Promise
+                          │     ├── (POST /prompt)    ──▶ resolve(answer)，清空 pendingPrompt
+                          │     └── (p.signal abort)  ──▶ reject(AbortError)，清空 pendingPrompt
+                          ├── (POST /cancel)    ──▶ controller.abort() + authorization.cancel(key)
+                          └── begin() 结束      ──▶ status: 'authorized' | 'cancelled' | 'error'
+```
+
+## 3. HTTP API 契约
+
+所有接口挂载在 `ctx.webServer` 同源路径 `/api/pi-ai-oauth` 下，以 `auth: 'required'` 注册且处理器仅允许 `peer.principal.kind === 'owner'`（非 owner 返回 `403`），请求/响应均为 JSON；HTTP 方法不匹配返回 `405`，其余错误码为 `400`（请求校验）、`404`（未注册 flow）、`409`（重复登录 / prompt 不匹配）与 `500`：
+
+| 方法与路径 | 请求体 | 响应与行为 |
+|---|---|---|
+| `GET /api/pi-ai-oauth/flows` | 无 | 返回 `llm-pi-ai/*` 列表，每项含 `{ key, label, methods, inFlight, credentialStatus, attempt }`；`inFlight` 取自 `ctx.authorization.list()`。当 `inFlight` 为真且本页 `attempt.status !== 'running'`（其他会话正在授权）时，UI 禁用登录/重新登录按钮并提示“其他会话正在进行授权”。Client 在存在 `running` attempt 时按短间隔（如 800ms）轮询此接口驱动 UI 更新。 |
+| `POST /api/pi-ai-oauth/begin` | `{ key, method?: 'oauth' }` | 异步启动 `ctx.authorization.begin()`，不阻塞等待完成，立即返回当前 `attempt` 快照。若该 `key` 已在运行，返回 `409`。 |
+| `POST /api/pi-ai-oauth/prompt` | `{ key, promptId, value }` | 校验 `promptId` 匹配当前 `pendingPrompt` 后 `resolve(value)`，返回 `{ ok: true }`。 |
+| `POST /api/pi-ai-oauth/cancel` | `{ key }` | 触发 `attempt.controller.abort()` 并调用 `ctx.authorization.cancel(key)`，返回 `{ ok: true }`。 |
+| `POST /api/pi-ai-oauth/logout` | `{ key }` | 先执行 `cancel(key)`，再调用 `ctx.credentials.deleteRecord(key)`，返回 `{ ok: true }`。 |
+
+## 4. 凭据安全与脱敏规则
+
+- Host 通过 `ctx.credentials.readRecord(key)` 读取 `{ kind: 'grant', payload }`。
+- 返回给 Client 的 `credentialStatus` **仅允许包含以下脱敏字段**：
+  ```json
+  {
+    "configured": true,
+    "accountId": "org_or_account_id_if_present",
+    "expiresAt": 1735689600000
+  }
+  ```
+- **严禁**将 `payload.access`、`payload.refresh` 或完整 `payload` 对象序列化返回给前端或打印到日志。
