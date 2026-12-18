@@ -34,6 +34,8 @@ const TEXT = {
   otherProviders: ['其他提供商', 'Other providers'],
   signedIn: ['已登录', 'Signed in'],
   signedOut: ['未登录', 'Not signed in'],
+  email: ['邮箱', 'Email'],
+  planType: ['订阅类型', 'Plan'],
   accountId: ['账号 ID', 'Account ID'],
   expiresAt: ['过期时间', 'Expires at'],
   login: ['登录', 'Sign in'],
@@ -133,6 +135,13 @@ const styles = {
   statusRow: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
   statusLabel: { fontWeight: 500 },
   notice: { color: 'var(--dsw-alias-label-secondary, #4b5563)' },
+  badgeRow: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' },
+  planBadge: {
+    flex: 'none', padding: '1px 8px', borderRadius: 999, fontSize: 12, fontWeight: 600,
+    letterSpacing: '0.02em', whiteSpace: 'nowrap',
+    border: '0.5px solid currentColor',
+    color: 'var(--dsw-alias-state-business-primary, #2f6fed)',
+  },
   waiting: { color: 'var(--dsw-alias-label-tertiary, #6b7280)' },
   feedback: {
     padding: '6px 10px', borderRadius: 'var(--dsw-radius-md, 8px)', fontSize: 12,
@@ -284,6 +293,8 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
   const disabled = busy
   const otherSession = isLoginBlockedByOtherSession(flow)
   const loginDisabled = disabled || otherSession
+  const email = flow.credentialStatus.email
+  const planType = flow.credentialStatus.planType
   const expiresAt = flow.credentialStatus.expiresAt
   const expired = expiresAt !== undefined && expiresAt < Date.now()
 
@@ -316,14 +327,26 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
           <span style={styles.name}>{flow.label}</span>
           <span style={styles.key}>{flow.key}</span>
         </div>
-        <span style={badgeStyle(configured)} role="status">
-          {configured ? tr('signedIn') : tr('signedOut')}
-        </span>
+        <div style={styles.badgeRow}>
+          {configured && planType !== undefined && (
+            <span style={styles.planBadge} title={`${tr('planType')}: ${planType.toUpperCase()}`}>
+              {planType.toUpperCase()}
+            </span>
+          )}
+          <span style={badgeStyle(configured)} role="status">
+            {configured ? tr('signedIn') : tr('signedOut')}
+          </span>
+        </div>
       </div>
 
-      {configured && (flow.credentialStatus.accountId !== undefined
+      {configured && (email !== undefined || flow.credentialStatus.accountId !== undefined
         || flow.credentialStatus.expiresAt !== undefined) && (
         <div style={styles.meta}>
+          {email !== undefined && (
+            <span>
+              {tr('email')}: <code style={styles.inlineMono}>{email}</code>
+            </span>
+          )}
           {flow.credentialStatus.accountId !== undefined && (
             <span>
               {tr('accountId')}: <code style={styles.inlineMono}>{flow.credentialStatus.accountId}</code>

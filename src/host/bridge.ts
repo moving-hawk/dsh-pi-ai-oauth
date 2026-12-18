@@ -158,18 +158,59 @@ function clonePrompt(prompt: PendingPromptSnapshot): PendingPromptSnapshot {
   return clone
 }
 
+interface CredentialClaims {
+  email?: string
+  planType?: string
+}
+
+/** Decode the JWT payload of an access token without verifying it; failures stay silent. */
+function decodeJwtPayload(token: string): Record<string, unknown> | undefined {
+  const parts = token.split('.')
+  const encoded = parts[1]
+  if (encoded === undefined || encoded === '') return undefined
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'))
+    return isPlainRecord(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Read the display-only account email and plan type from an access-token JWT. */
+function decodeCredentialClaims(access: unknown): CredentialClaims {
+  if (typeof access !== 'string' || access === '') return {}
+  const jwt = decodeJwtPayload(access)
+  if (jwt === undefined) return {}
+  const profile = jwt['https://api.openai.com/profile']
+  const auth = jwt['https://api.openai.com/auth']
+  const profileEmail = isPlainRecord(profile) && typeof profile.email === 'string' ? profile.email : undefined
+  const topLevelEmail = typeof jwt.email === 'string' ? jwt.email : undefined
+  const planType = isPlainRecord(auth) && typeof auth.chatgpt_plan_type === 'string'
+    ? auth.chatgpt_plan_type
+    : undefined
+  const claims: CredentialClaims = {}
+  const email = profileEmail ?? topLevelEmail
+  if (email !== undefined && email !== '') claims.email = email
+  if (planType !== undefined && planType !== '') claims.planType = planType
+  return claims
+}
+
 /**
  * Whitelist only the fields the UI may see. A `grant` payload is pi-ai's own
  * token object (`access` / `refresh` / `expires` / `accountId`); only the
- * account id and expiry cross this boundary.
+ * account id, expiry, and display-only claims decoded from the access token
+ * cross this boundary. The tokens themselves never do.
  */
 function sanitizeCredential(record: CredentialRecordLike | undefined): CredentialStatus {
   if (record === undefined) return { configured: false }
   const status: CredentialStatus = { configured: true }
   if (record.kind === 'grant' && isPlainRecord(record.payload)) {
-    const { accountId, expires } = record.payload
+    const { accountId, expires, access } = record.payload
     if (typeof accountId === 'string' && accountId !== '') status.accountId = accountId
     if (typeof expires === 'number' && Number.isFinite(expires)) status.expiresAt = expires
+    const claims = decodeCredentialClaims(access)
+    if (claims.email !== undefined) status.email = claims.email
+    if (claims.planType !== undefined) status.planType = claims.planType
   }
   return status
 }

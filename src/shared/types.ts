@@ -14,6 +14,10 @@ export interface CredentialStatus {
   accountId?: string
   /** Grant expiry as epoch milliseconds, when present. */
   expiresAt?: number
+  /** Account email decoded locally from the OAuth access token, when present. */
+  email?: string
+  /** ChatGPT plan type decoded locally from the OAuth access token, when present. */
+  planType?: string
 }
 
 /** A running flow's report to the UI. Never carries a secret. */

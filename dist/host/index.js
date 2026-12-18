@@ -41,13 +41,42 @@ function clonePrompt(prompt) {
   if (prompt.options !== void 0) clone.options = prompt.options.map((option) => ({ ...option }));
   return clone;
 }
+function decodeJwtPayload(token) {
+  const parts = token.split(".");
+  const encoded = parts[1];
+  if (encoded === void 0 || encoded === "") return void 0;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    return isPlainRecord(parsed) ? parsed : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function decodeCredentialClaims(access) {
+  if (typeof access !== "string" || access === "") return {};
+  const jwt = decodeJwtPayload(access);
+  if (jwt === void 0) return {};
+  const profile = jwt["https://api.openai.com/profile"];
+  const auth = jwt["https://api.openai.com/auth"];
+  const profileEmail = isPlainRecord(profile) && typeof profile.email === "string" ? profile.email : void 0;
+  const topLevelEmail = typeof jwt.email === "string" ? jwt.email : void 0;
+  const planType = isPlainRecord(auth) && typeof auth.chatgpt_plan_type === "string" ? auth.chatgpt_plan_type : void 0;
+  const claims = {};
+  const email = profileEmail ?? topLevelEmail;
+  if (email !== void 0 && email !== "") claims.email = email;
+  if (planType !== void 0 && planType !== "") claims.planType = planType;
+  return claims;
+}
 function sanitizeCredential(record) {
   if (record === void 0) return { configured: false };
   const status = { configured: true };
   if (record.kind === "grant" && isPlainRecord(record.payload)) {
-    const { accountId, expires } = record.payload;
+    const { accountId, expires, access } = record.payload;
     if (typeof accountId === "string" && accountId !== "") status.accountId = accountId;
     if (typeof expires === "number" && Number.isFinite(expires)) status.expiresAt = expires;
+    const claims = decodeCredentialClaims(access);
+    if (claims.email !== void 0) status.email = claims.email;
+    if (claims.planType !== void 0) status.planType = claims.planType;
   }
   return status;
 }

@@ -9,6 +9,13 @@ const apiKeyOnlyKey = 'llm-pi-ai/api-key-only'
 /** Let promise continuations and microtasks run without relying on wall-clock timers. */
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
+/** Build an unsigned JWT-shaped token carrying `payload` with base64url encoding. */
+function fakeJwt(payload) {
+  const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT', note: 'SECRET_HEADER' })).toString('base64url')
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
+  return `${header}.${body}.SECRET_SIGNATURE`
+}
+
 class MockAuthorization {
   constructor() {
     this.flows = [
@@ -257,4 +264,83 @@ test('dispose cancels active attempts and empties state', async () => {
   assert.ok(authorization.cancelled.includes(flowKey))
   assert.equal((await bridge.listFlows())[0].attempt.status, 'idle')
   await settle()
+})
+
+test('sanitizeCredential decodes email and planType locally from the access JWT without leaking tokens', async () => {
+  const { credentials, bridge } = setup()
+  const access = fakeJwt({
+    'https://api.openai.com/profile': { email: 'dev@example.com' },
+    'https://api.openai.com/auth': { chatgpt_plan_type: 'plus', organization_id: 'org_1' },
+  })
+  credentials.records.set(flowKey, {
+    kind: 'grant',
+    payload: {
+      type: 'oauth',
+      access,
+      refresh: 'SECRET_REFRESH',
+      expires: 1735689600000,
+      accountId: 'acct_jwt',
+    },
+  })
+  const flows = await bridge.listFlows()
+  assert.deepEqual(flows[0].credentialStatus, {
+    configured: true,
+    accountId: 'acct_jwt',
+    expiresAt: 1735689600000,
+    email: 'dev@example.com',
+    planType: 'plus',
+  })
+  const serialized = JSON.stringify(flows)
+  assert.ok(!serialized.includes(access))
+  assert.ok(!serialized.includes('SECRET_REFRESH'))
+  assert.ok(!serialized.includes('SECRET_SIGNATURE'))
+  assert.ok(!serialized.includes('SECRET_HEADER'))
+  assert.ok(!serialized.includes('org_1'))
+})
+
+test('sanitizeCredential falls back to top-level jwt.email and ignores malformed access tokens', async () => {
+  const { credentials, bridge } = setup()
+  credentials.records.set(flowKey, {
+    kind: 'grant',
+    payload: {
+      access: fakeJwt({
+        email: 'fallback@example.com',
+        'https://api.openai.com/auth': { chatgpt_plan_type: 'pro' },
+      }),
+      refresh: 'SECRET_REFRESH',
+      expires: 1735689600000,
+    },
+  })
+  let flow = (await bridge.listFlows())[0]
+  assert.deepEqual(flow.credentialStatus, {
+    configured: true,
+    expiresAt: 1735689600000,
+    email: 'fallback@example.com',
+    planType: 'pro',
+  })
+
+  // Profile email wins over the top-level fallback.
+  credentials.records.set(flowKey, {
+    kind: 'grant',
+    payload: {
+      access: fakeJwt({
+        email: 'top@example.com',
+        'https://api.openai.com/profile': { email: 'profile@example.com' },
+        'https://api.openai.com/auth': { chatgpt_plan_type: 'team' },
+      }),
+    },
+  })
+  flow = (await bridge.listFlows())[0]
+  assert.equal(flow.credentialStatus.email, 'profile@example.com')
+  assert.equal(flow.credentialStatus.planType, 'team')
+
+  // Malformed or non-JWT access tokens are ignored silently.
+  for (const access of ['not-a-jwt', 'a.%%%invalid%%%.c', 'a.', '']) {
+    credentials.records.set(flowKey, {
+      kind: 'grant',
+      payload: { access, refresh: 'SECRET_REFRESH', expires: 2100000000000 },
+    })
+    flow = (await bridge.listFlows())[0]
+    assert.deepEqual(flow.credentialStatus, { configured: true, expiresAt: 2100000000000 })
+  }
 })

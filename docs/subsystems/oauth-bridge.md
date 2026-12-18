@@ -43,12 +43,19 @@ idle ──(POST /begin)──▶ running
 ## 4. 凭据安全与脱敏规则
 
 - Host 通过 `ctx.credentials.readRecord(key)` 读取 `{ kind: 'grant', payload }`。
+- Host 在 `sanitizeCredential()` 中仅于本地对 `payload.access` 做 JWT 载荷解码（`Buffer.from(parts[1], 'base64url').toString('utf8')`，不校验签名、**零网络请求**，解析异常静默忽略），用于展示：
+  - `email`：`jwt["https://api.openai.com/profile"]?.email ?? jwt.email`
+  - `planType`：`jwt["https://api.openai.com/auth"]?.chatgpt_plan_type`
+- 不调用任何非公开远程额度/探测接口，也不做外部登录有效性探测。
 - 返回给 Client 的 `credentialStatus` **仅允许包含以下脱敏字段**：
   ```json
   {
     "configured": true,
     "accountId": "org_or_account_id_if_present",
-    "expiresAt": 1735689600000
+    "expiresAt": 1735689600000,
+    "email": "user@example.com",
+    "planType": "plus"
   }
   ```
+- `email` / `planType` 可选：仅在访问令牌可解码且对应字段为非空字符串时出现。
 - **严禁**将 `payload.access`、`payload.refresh` 或完整 `payload` 对象序列化返回给前端或打印到日志。

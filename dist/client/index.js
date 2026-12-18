@@ -160,6 +160,8 @@ window.__ModuleLoader__.load({
         otherProviders: ["\u5176\u4ED6\u63D0\u4F9B\u5546", "Other providers"],
         signedIn: ["\u5DF2\u767B\u5F55", "Signed in"],
         signedOut: ["\u672A\u767B\u5F55", "Not signed in"],
+        email: ["\u90AE\u7BB1", "Email"],
+        planType: ["\u8BA2\u9605\u7C7B\u578B", "Plan"],
         accountId: ["\u8D26\u53F7 ID", "Account ID"],
         expiresAt: ["\u8FC7\u671F\u65F6\u95F4", "Expires at"],
         login: ["\u767B\u5F55", "Sign in"],
@@ -264,6 +266,18 @@ window.__ModuleLoader__.load({
         statusRow: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" },
         statusLabel: { fontWeight: 500 },
         notice: { color: "var(--dsw-alias-label-secondary, #4b5563)" },
+        badgeRow: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" },
+        planBadge: {
+          flex: "none",
+          padding: "1px 8px",
+          borderRadius: 999,
+          fontSize: 12,
+          fontWeight: 600,
+          letterSpacing: "0.02em",
+          whiteSpace: "nowrap",
+          border: "0.5px solid currentColor",
+          color: "var(--dsw-alias-state-business-primary, #2f6fed)"
+        },
         waiting: { color: "var(--dsw-alias-label-tertiary, #6b7280)" },
         feedback: {
           padding: "6px 10px",
@@ -427,6 +441,8 @@ window.__ModuleLoader__.load({
         const disabled = busy;
         const otherSession = isLoginBlockedByOtherSession(flow);
         const loginDisabled = disabled || otherSession;
+        const email = flow.credentialStatus.email;
+        const planType = flow.credentialStatus.planType;
         const expiresAt = flow.credentialStatus.expiresAt;
         const expired = expiresAt !== void 0 && expiresAt < Date.now();
         React2.useEffect(() => {
@@ -449,7 +465,7 @@ window.__ModuleLoader__.load({
           ...styles.primaryButton,
           opacity: disabledButton ? 0.55 : 1
         });
-        return /* @__PURE__ */ React2.createElement("div", { style: styles.card, "data-flow-key": flow.key, "data-attempt-status": attempt.status }, /* @__PURE__ */ React2.createElement("div", { style: styles.cardHeader }, /* @__PURE__ */ React2.createElement("div", { style: styles.nameBlock }, /* @__PURE__ */ React2.createElement("span", { style: styles.name }, flow.label), /* @__PURE__ */ React2.createElement("span", { style: styles.key }, flow.key)), /* @__PURE__ */ React2.createElement("span", { style: badgeStyle(configured), role: "status" }, configured ? tr("signedIn") : tr("signedOut"))), configured && (flow.credentialStatus.accountId !== void 0 || flow.credentialStatus.expiresAt !== void 0) && /* @__PURE__ */ React2.createElement("div", { style: styles.meta }, flow.credentialStatus.accountId !== void 0 && /* @__PURE__ */ React2.createElement("span", null, tr("accountId"), ": ", /* @__PURE__ */ React2.createElement("code", { style: styles.inlineMono }, flow.credentialStatus.accountId)), expiresAt !== void 0 && /* @__PURE__ */ React2.createElement("span", null, tr("expiresAt"), ": ", formatExpires(expiresAt), expired && /* @__PURE__ */ React2.createElement(React2.Fragment, null, " ", /* @__PURE__ */ React2.createElement("span", { style: styles.expired }, tr("expiredRefresh"))))), running && /* @__PURE__ */ React2.createElement("div", { style: styles.statusRow, role: "status" }, /* @__PURE__ */ React2.createElement("span", { style: styles.statusLabel }, tr("running")), attempt.notice?.message !== void 0 && attempt.notice.message !== "" && /* @__PURE__ */ React2.createElement("span", { style: styles.notice }, attempt.notice.message)), attempt.status === "authorized" && /* @__PURE__ */ React2.createElement(
+        return /* @__PURE__ */ React2.createElement("div", { style: styles.card, "data-flow-key": flow.key, "data-attempt-status": attempt.status }, /* @__PURE__ */ React2.createElement("div", { style: styles.cardHeader }, /* @__PURE__ */ React2.createElement("div", { style: styles.nameBlock }, /* @__PURE__ */ React2.createElement("span", { style: styles.name }, flow.label), /* @__PURE__ */ React2.createElement("span", { style: styles.key }, flow.key)), /* @__PURE__ */ React2.createElement("div", { style: styles.badgeRow }, configured && planType !== void 0 && /* @__PURE__ */ React2.createElement("span", { style: styles.planBadge, title: `${tr("planType")}: ${planType.toUpperCase()}` }, planType.toUpperCase()), /* @__PURE__ */ React2.createElement("span", { style: badgeStyle(configured), role: "status" }, configured ? tr("signedIn") : tr("signedOut")))), configured && (email !== void 0 || flow.credentialStatus.accountId !== void 0 || flow.credentialStatus.expiresAt !== void 0) && /* @__PURE__ */ React2.createElement("div", { style: styles.meta }, email !== void 0 && /* @__PURE__ */ React2.createElement("span", null, tr("email"), ": ", /* @__PURE__ */ React2.createElement("code", { style: styles.inlineMono }, email)), flow.credentialStatus.accountId !== void 0 && /* @__PURE__ */ React2.createElement("span", null, tr("accountId"), ": ", /* @__PURE__ */ React2.createElement("code", { style: styles.inlineMono }, flow.credentialStatus.accountId)), expiresAt !== void 0 && /* @__PURE__ */ React2.createElement("span", null, tr("expiresAt"), ": ", formatExpires(expiresAt), expired && /* @__PURE__ */ React2.createElement(React2.Fragment, null, " ", /* @__PURE__ */ React2.createElement("span", { style: styles.expired }, tr("expiredRefresh"))))), running && /* @__PURE__ */ React2.createElement("div", { style: styles.statusRow, role: "status" }, /* @__PURE__ */ React2.createElement("span", { style: styles.statusLabel }, tr("running")), attempt.notice?.message !== void 0 && attempt.notice.message !== "" && /* @__PURE__ */ React2.createElement("span", { style: styles.notice }, attempt.notice.message)), attempt.status === "authorized" && /* @__PURE__ */ React2.createElement(
           "div",
           {
             role: "status",
