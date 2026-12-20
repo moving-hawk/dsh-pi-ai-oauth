@@ -1,6 +1,12 @@
 # dsh-pi-ai-oauth
 
-面向 DeepSeek Harness（DSH）的轻量 OAuth 登录入口插件，为 DSH 内置的 `llm-pi-ai/*` 模型提供商（首发 `openai-codex`）补齐 Web UI 登录、状态查看、取消与登出能力。
+在 DeepSeek Harness（DSH）设置页登录、保存和切换多个 OAuth 账号。支持的提供商取决于当前 DSH 内置的 `llm-pi-ai` 登录流。
+
+## 安装
+
+在 DSH 插件管理器中选择从 npm 添加插件，输入 `@moving-hawk/dsh-pi-ai-oauth`，安装并启用。若已从本地目录安装过本插件，请先移除旧安装，避免重复注册。
+
+**账号与隐私**：插件会将已有和新登录的 OAuth 凭据保存到 DSH 本地凭据库。切换账号会影响共享该凭据库的后续模型请求，不限于当前对话。要移除保存的凭据，请在卸载前逐个删除账号。删除本地凭据不等于撤销提供商端的授权。
 
 ## 定位与边界
 
@@ -8,16 +14,26 @@ DSH 内置的 `@deepseek-ai/dsh-llm-pi-ai`（基于 `@earendil-works/pi-ai`）�
 
 | 职责 | 归属 | 说明 |
 |---|---|---|
-| OAuth PKCE / Device Code / Token 刷新 | DSH 内置 `@earendil-works/pi-ai` + `dsh-llm-pi-ai` | 已自动注册到 `ctx.authorization`（如 `llm-pi-ai/openai-codex`） |
-| 凭据落盘与跨进程并发锁 | DSH 内置 `ctx.credentials` | 以结构化 `GrantRecord` 托管，不走 `.env` |
-| 模型目录与路由启用 | DSH 官方 **Settings → Models** | 添加内置 `openai-codex` 即自动继承完整 Codex 模型目录 |
+| OAuth PKCE / Device Code / Token 刷新（Codex 等） | DSH 内置 `@earendil-works/pi-ai` + `dsh-llm-pi-ai` | 已自动注册到 `ctx.authorization`（如 `llm-pi-ai/openai-codex`） |
+| OpenAI (SIWC) Sign in with ChatGPT 协议 | 本插件 `src/host/openai-chatgpt-oauth.ts` | 仅当宿主未给 `llm-pi-ai/openai` 提供 `oauth` 方法时启用，对齐 pi-ai 的 PKCE/回调/设备 ID 协议，零外部依赖 |
+| 凭据落盘与跨进程并发锁 | DSH 内置 `ctx.credentials` | 以结构化 `GrantRecord` 托管，不走 `.env`；退出/删除只操作 `kind === 'grant'`，不删除用户 API Key |
+| 模型目录与路由启用 | DSH 官方 **Settings → Models** | 添加内置 `openai-codex`（OpenAI Codex）或 `openai`（OpenAI (SIWC)）即可继承对应模型目录 |
 | **OAuth 触发与交互 UI** | **本插件（`dsh-pi-ai-oauth`）** | 消费 `ctx.authorization` 与 `ctx.credentials`，挂载到 `settings.section` |
 
-## 最小使用闭环（MVP）
+## 使用示例：OpenAI (SIWC) 与 OpenAI Codex
+
+本插件在设置页将两个 OpenAI 入口明确区分：**OpenAI (SIWC)** 对应 `llm-pi-ai/openai`（Sign in with ChatGPT，使用 `openai` 路由，请勿设置 `apiKeyEnv`；登录 OAuth 会覆盖同一 provider 的现有 API Key）；**OpenAI Codex** 对应 `llm-pi-ai/openai-codex`（使用 `openai-codex` 路由）。
+
+### OpenAI (SIWC)
+
+1. **完成 OAuth 登录**：在 Settings 左侧导航进入 **OAuth 登录**，选择 **OpenAI (SIWC)**，在浏览器完成 ChatGPT 授权（本地 `127.0.0.1:1455/auth/callback` 回调，或粘贴完整回调 URL）。
+2. **启用模型路由**：在 **Settings → Models** 添加内置 **`openai`** 提供商即可在对话中选用模型，无需设置 `apiKeyEnv`。若 `openai` 已有 API Key，本次登录会直接覆盖它。
+
+### OpenAI Codex
 
 1. **启用模型路由**：在 DSH 官方 **Settings → Models** 点击 `+ 添加模型提供商`，选择内置 `openai-codex`。
 2. **完成 OAuth 登录**：在 Settings 左侧导航进入本插件新增的 **OAuth 登录** 分节，点击页面底部的 **+ 添加 OAuth 提供商** 并选择 **OpenAI Codex**，再选择浏览器授权（支持本地 `1455` 回调与手动粘贴降级）或无头设备码（`device_code`）。
-3. **多账号管理**：登录成功后的账号会去重保存到 Vault 槽位；主列表按需展示已保存账号、正在授权或报错的提供商。已有卡片时可点击卡片底部的 **+ 添加账号** 登录其他账号，在 **已保存账号** 列表中 **切换**（仅非当前账号显示）/ **删除**（点击后内联确认），**退出当前** 仅清空活跃凭据。
+3. **多账号管理**：点击提供商卡片右上角的 **+ 添加账号** 登录其他账号。绿点标记当前账号。点击其他账号旁的 **切换** 即可启用；点击 **删除** 并确认可移除该账号。
 4. **直接使用**：无需重启，回到聊天框模型选择器即可直接选用 `openai-codex` 下的模型发起对话。
 
 ## 文档导航

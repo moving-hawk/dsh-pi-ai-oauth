@@ -9,6 +9,12 @@
  * @module dsh-pi-ai-oauth/src/host/bridge
  */
 import { createHash, randomBytes } from 'node:crypto'
+import {
+  loginOpenAIChatGPT as defaultOpenAIChatGPTLogin,
+  type OpenAIChatGPTInteraction,
+  type OpenAIChatGPTLoginResult,
+  type OpenAIChatGPTLoginOptions,
+} from './openai-chatgpt-oauth.ts'
 import type {
   AttemptSnapshot, AttemptStatus, CredentialStatus, FlowSummary, NoticeSnapshot, PendingPromptSnapshot, PromptKind,
   SavedAccount,
@@ -16,8 +22,16 @@ import type {
 
 /** Scope of the credential keys this plugin is allowed to drive. */
 export const PI_AI_SCOPE = 'llm-pi-ai'
+/** Provider key for Sign in with ChatGPT (the `openai` route). */
+export const OPENAI_FLOW_KEY = 'llm-pi-ai/openai'
+/** Provider key for the Codex OAuth route. */
+export const OPENAI_CODEX_FLOW_KEY = 'llm-pi-ai/openai-codex'
 /** The provider the UI pins first when it is registered. */
-export const PRIMARY_FLOW_KEY = 'llm-pi-ai/openai-codex'
+export const PRIMARY_FLOW_KEY = OPENAI_FLOW_KEY
+/** Display label of the synthesized Sign in with ChatGPT entry. */
+export const OPENAI_SIWC_LABEL = 'OpenAI (SIWC)'
+/** Method label of the synthesized Sign in with ChatGPT entry. */
+export const OPENAI_SIWC_METHOD_LABEL = 'Sign in with ChatGPT'
 /** Scope of the saved-account vault records owned by this plugin. */
 export const VAULT_SCOPE = 'pi-ai-oauth'
 
@@ -120,10 +134,15 @@ interface PendingPrompt {
   detach: () => void
 }
 
+/** Where an attempt runs: on `ctx.authorization` or in this bridge's local flow. */
+export type AttemptSource = 'host' | 'local'
+
 interface Attempt {
   status: AttemptStatus
-  /** Whether the underlying `authorization.begin()` call is still unsettled. */
+  /** Whether the underlying authorization run is still unsettled. */
   active: boolean
+  /** Which service drives this attempt; local attempts must never cancel host flows. */
+  readonly source: AttemptSource
   method?: string
   notice?: NoticeSnapshot
   pendingPrompt?: PendingPrompt
@@ -132,10 +151,27 @@ interface Attempt {
   readonly controller: AbortController
 }
 
+/** A flow view after applying local synthesis for `llm-pi-ai/openai`. */
+interface EffectiveFlow {
+  key: string
+  label: string
+  methods: AuthorizationMethodLike[]
+  inFlight: boolean
+  source: AttemptSource
+}
+
+/** Function shape of the Sign in with ChatGPT login used by the bridge. */
+export type OpenAIChatGPTLoginLike = (
+  interaction: OpenAIChatGPTInteraction,
+  options: OpenAIChatGPTLoginOptions,
+) => Promise<OpenAIChatGPTLoginResult>
+
 /** Dependencies needed by {@link OAuthBridge}. */
 export interface OAuthBridgeDeps {
   authorization: AuthorizationServiceLike
   credentials: CredentialsServiceLike
+  /** Override for tests; defaults to the real Sign in with ChatGPT flow. */
+  loginOpenAIChatGPT?: OpenAIChatGPTLoginLike
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -218,6 +254,7 @@ function clonePrompt(prompt: PendingPromptSnapshot): PendingPromptSnapshot {
 }
 
 interface CredentialClaims {
+  accountId?: string
   email?: string
   planType?: string
 }
@@ -247,10 +284,14 @@ function decodeCredentialClaims(access: unknown): CredentialClaims {
   const planType = isPlainRecord(auth) && typeof auth.chatgpt_plan_type === 'string'
     ? auth.chatgpt_plan_type
     : undefined
+  const jwtAccountId = isPlainRecord(auth) && typeof auth.chatgpt_account_id === 'string'
+    ? auth.chatgpt_account_id
+    : undefined
   const claims: CredentialClaims = {}
   const email = profileEmail ?? topLevelEmail
   if (email !== undefined && email !== '') claims.email = email
   if (planType !== undefined && planType !== '') claims.planType = planType
+  if (jwtAccountId !== undefined && jwtAccountId !== '') claims.accountId = jwtAccountId
   return claims
 }
 
@@ -261,15 +302,24 @@ function decodeCredentialClaims(access: unknown): CredentialClaims {
  * cross this boundary. The tokens themselves never do.
  */
 function sanitizeCredential(record: CredentialRecordLike | undefined): CredentialStatus {
-  if (record === undefined) return { configured: false }
+  // `configured` describes an OAuth grant only: an API key record on the same
+  // key must not make the UI offer OAuth account actions such as logout.
+  if (record === undefined || record.kind !== 'grant') return { configured: false }
   const status: CredentialStatus = { configured: true }
-  if (record.kind === 'grant' && isPlainRecord(record.payload)) {
-    const { accountId, expires, access } = record.payload
-    if (typeof accountId === 'string' && accountId !== '') status.accountId = accountId
-    if (typeof expires === 'number' && Number.isFinite(expires)) status.expiresAt = expires
+  if (isPlainRecord(record.payload)) {
+    const { accountId, expires, access, email: storedEmail, planType: storedPlanType } = record.payload
     const claims = decodeCredentialClaims(access)
-    if (claims.email !== undefined) status.email = claims.email
-    if (claims.planType !== undefined) status.planType = claims.planType
+    const resolvedAccountId = typeof accountId === 'string' && accountId !== ''
+      ? accountId
+      : claims.accountId
+    if (resolvedAccountId !== undefined && resolvedAccountId !== '') status.accountId = resolvedAccountId
+    if (typeof expires === 'number' && Number.isFinite(expires)) status.expiresAt = expires
+    const resolvedEmail = claims.email
+      ?? (typeof storedEmail === 'string' && storedEmail !== '' ? storedEmail : undefined)
+    if (resolvedEmail !== undefined) status.email = resolvedEmail
+    const resolvedPlanType = claims.planType
+      ?? (typeof storedPlanType === 'string' && storedPlanType !== '' ? storedPlanType : undefined)
+    if (resolvedPlanType !== undefined) status.planType = resolvedPlanType
   }
   return status
 }
@@ -283,9 +333,11 @@ interface VaultSlot {
 
 /**
  * Match a credential against saved slots: account id first, then email, and
- * finally an identity-less slot when the credential carries neither. The last
- * fallback keeps providers whose grants expose no account id/email from
- * creating a new slot on every refresh or poll.
+ * finally an identity-less slot when the credential carries neither. An email
+ * fallback never crosses two different account ids, so two accounts sharing an
+ * email cannot overwrite each other's slot. The identity-less fallback keeps
+ * providers whose grants expose no account id/email from creating a new slot
+ * on every refresh or poll.
  */
 function findMatchingSlot(status: CredentialStatus, slots: readonly VaultSlot[]): VaultSlot | undefined {
   if (status.accountId !== undefined) {
@@ -293,7 +345,14 @@ function findMatchingSlot(status: CredentialStatus, slots: readonly VaultSlot[])
     if (match !== undefined) return match
   }
   if (status.email !== undefined) {
-    const match = slots.find(slot => slot.status.email === status.email)
+    const match = slots.find(slot => (
+      slot.status.email === status.email
+      && !(
+        status.accountId !== undefined
+        && slot.status.accountId !== undefined
+        && slot.status.accountId !== status.accountId
+      )
+    ))
     if (match !== undefined) return match
   }
   if (status.accountId === undefined && status.email === undefined) {
@@ -329,10 +388,91 @@ function savedAccountFor(slot: VaultSlot, activeSlotId: string | undefined): Sav
   return account
 }
 
+function oauthMethodOf(flow: AuthorizationEntryLike): AuthorizationMethodLike | undefined {
+  return flow.methods.find(method => method.id === 'oauth')
+}
+
+function hasOAuthMethod(flow: AuthorizationEntryLike): boolean {
+  return oauthMethodOf(flow) !== undefined
+}
+
+/** Priority order: `openai` first, `openai-codex` second, then discovery order. */
+function flowRank(key: string): number {
+  if (key === OPENAI_FLOW_KEY) return 0
+  if (key === OPENAI_CODEX_FLOW_KEY) return 1
+  return 2
+}
+
+/**
+ * Turn a host entry into the flow this plugin drives. `llm-pi-ai/openai` has
+ * no host OAuth method today (DSH ships only its API-key method), so synthesize
+ * an OAuth-only entry for it; once the host adds an OAuth method, defer to the
+ * host entry instead.
+ */
+function effectiveFlowFromEntry(entry: AuthorizationEntryLike): EffectiveFlow | undefined {
+  if (!isPiAiKey(entry.key)) return undefined
+  if (entry.key === OPENAI_FLOW_KEY && !hasOAuthMethod(entry)) {
+    return {
+      key: entry.key,
+      label: OPENAI_SIWC_LABEL,
+      methods: [{ id: 'oauth', label: OPENAI_SIWC_METHOD_LABEL }],
+      inFlight: entry.inFlight,
+      source: 'local',
+    }
+  }
+  if (!hasOAuthMethod(entry)) return undefined
+  return {
+    key: entry.key,
+    label: entry.label,
+    methods: entry.methods.map(method => ({ id: method.id, label: method.label })),
+    inFlight: entry.inFlight,
+    source: 'host',
+  }
+}
+
+/** Build the stored grant record for a Sign in with ChatGPT login. */
+function grantRecordFromLogin(result: OpenAIChatGPTLoginResult): CredentialRecordLike {
+  const payload: Record<string, unknown> = {
+    type: result.grant.type,
+    access: result.grant.access,
+    refresh: result.grant.refresh,
+    expires: result.grant.expires,
+    clientId: result.grant.clientId,
+    scopes: [...result.grant.scopes],
+  }
+  // Only identity metadata parsed from the ID token is persisted; the ID
+  // token itself never leaves memory. Slot identity priority is accountId,
+  // then email, then sub, then the issued client id so anonymous logins
+  // never collapse into one vault slot.
+  const accountId = result.metadata.accountId
+  const email = result.metadata.email
+  const sub = result.metadata.sub
+  if (accountId !== undefined && accountId !== '') {
+    payload.accountId = accountId
+  } else if (email === undefined || email === '') {
+    const fallback = sub !== undefined && sub !== '' ? sub : result.grant.clientId
+    payload.accountId = fallback
+  }
+  if (email !== undefined && email !== '') payload.email = email
+  if (result.metadata.planType !== undefined && result.metadata.planType !== '') payload.planType = result.metadata.planType
+  return { kind: 'grant', payload }
+}
+
+function sameGrantPayload(record: CredentialRecordLike | undefined, expected: CredentialRecordLike): boolean {
+  if (record === undefined || record.kind !== 'grant' || expected.kind !== 'grant') return false
+  if (!isPlainRecord(record.payload) || !isPlainRecord(expected.payload)) return false
+  return record.payload.type === expected.payload.type
+    && record.payload.access === expected.payload.access
+    && record.payload.refresh === expected.payload.refresh
+    && record.payload.expires === expected.payload.expires
+    && record.payload.clientId === expected.payload.clientId
+}
+
 /** Bridge between the in-memory attempt state machine and DSH services. */
 export class OAuthBridge {
   private readonly authorization: AuthorizationServiceLike
   private readonly credentials: CredentialsServiceLike
+  private readonly loginOpenAIChatGPT: OpenAIChatGPTLoginLike
   private readonly attempts = new Map<string, Attempt>()
   /** Keys whose account mutation (switch/remove/logout) is currently in progress. */
   private readonly busyKeys = new Set<string>()
@@ -343,32 +483,48 @@ export class OAuthBridge {
   constructor(deps: OAuthBridgeDeps) {
     this.authorization = deps.authorization
     this.credentials = deps.credentials
+    this.loginOpenAIChatGPT = deps.loginOpenAIChatGPT ?? defaultOpenAIChatGPTLogin
+  }
+
+  /** Resolve the flow this plugin drives for `key`, synthesizing OpenAI SIWC. */
+  private effectiveFlow(key: string): EffectiveFlow | undefined {
+    const entry = this.authorization.describe(key)
+    return entry === undefined ? undefined : effectiveFlowFromEntry(entry)
+  }
+
+  /** Whether the host itself provides an OAuth method for `key`. */
+  private hostHasOAuth(key: string): boolean {
+    const entry = this.authorization.describe(key)
+    return entry !== undefined && hasOAuthMethod(entry)
   }
 
   /**
    * List every `llm-pi-ai/*` flow with sanitized credential status and the
-   * current attempt snapshot. `llm-pi-ai/openai-codex` is pinned first.
+   * current attempt snapshot. `openai` (SIWC) is pinned first and
+   * `openai-codex` second.
    * @returns flow summaries in display order.
    */
   async listFlows(): Promise<FlowSummary[]> {
-    const entries = this.authorization.list().filter(entry => (
-      isPiAiKey(entry.key) && entry.methods.some(method => method.id === 'oauth')
-    ))
+    const flows: EffectiveFlow[] = []
+    for (const entry of this.authorization.list()) {
+      const flow = effectiveFlowFromEntry(entry)
+      if (flow !== undefined) flows.push(flow)
+    }
     const summaries: FlowSummary[] = []
-    for (const entry of entries) {
-      const { credentialStatus, accounts } = await this.readAccountState(entry.key)
+    for (const flow of flows) {
+      const { credentialStatus, accounts } = await this.readAccountState(flow.key)
       summaries.push({
-        key: entry.key,
-        label: entry.label,
-        methods: entry.methods.map(method => ({ id: method.id, label: method.label })),
-        inFlight: entry.inFlight,
+        key: flow.key,
+        label: flow.label,
+        methods: flow.methods.map(method => ({ id: method.id, label: method.label })),
+        inFlight: flow.inFlight,
         credentialStatus,
-        attempt: this.snapshot(entry.key),
+        attempt: this.snapshot(flow.key),
         accounts,
-        switching: this.busyKeys.has(entry.key),
+        switching: this.busyKeys.has(flow.key),
       })
     }
-    summaries.sort((a, b) => Number(b.key === PRIMARY_FLOW_KEY) - Number(a.key === PRIMARY_FLOW_KEY))
+    summaries.sort((a, b) => flowRank(a.key) - flowRank(b.key))
     return summaries
   }
 
@@ -383,32 +539,35 @@ export class OAuthBridge {
    */
   begin(key: string, method?: string): AttemptSnapshot {
     this.assertPiAiKey(key)
-    const flow = this.authorization.describe(key)
-    if (flow === undefined || !flow.methods.some(candidate => candidate.id === 'oauth')) {
-      throw new BridgeError('NO_FLOW', `No authorization flow is registered for "${key}".`, 404)
+    const flow = this.effectiveFlow(key)
+    if (flow === undefined) {
+      throw new BridgeError('NO_FLOW', `No authorization flow for "${key}".`, 404)
     }
-    if (method !== undefined && !flow.methods.some(candidate => candidate.id === method)) {
-      throw new BridgeError('UNKNOWN_METHOD', `The authorization flow for "${key}" offers no method "${method}".`, 400)
-    }
-    const selected = method ?? flow.methods[0]?.id
+    // Always select the OAuth method explicitly instead of methods[0]; an
+    // explicit non-OAuth method is not a flow this section drives.
+    const selected = flow.methods.find(candidate => candidate.id === 'oauth')
     if (selected === undefined) {
-      throw new BridgeError('NO_METHOD', `The authorization flow for "${key}" offers no method.`, 400)
+      throw new BridgeError('NO_METHOD', `"${key}" has no OAuth method.`, 400)
+    }
+    if (method !== undefined && method !== selected.id) {
+      throw new BridgeError('UNKNOWN_METHOD', `"${key}" has no method "${method}".`, 400)
     }
     if (this.busyKeys.has(key)) {
-      throw new BridgeError('ACCOUNT_BUSY', `An account operation for "${key}" is already running.`, 409)
+      throw new BridgeError('ACCOUNT_BUSY', `An account operation for "${key}" is running.`, 409)
     }
     if (this.attempts.get(key)?.active === true || flow.inFlight) {
-      throw new BridgeError('ALREADY_IN_FLIGHT', `An authorization attempt for "${key}" is already running.`, 409)
+      throw new BridgeError('ALREADY_IN_FLIGHT', `Authorization for "${key}" is already running.`, 409)
     }
     const attempt: Attempt = {
       status: 'running',
       active: true,
-      method: selected,
+      source: flow.source,
+      method: selected.id,
       updatedAt: Date.now(),
       controller: new AbortController(),
     }
     this.attempts.set(key, attempt)
-    void this.runAttempt(key, attempt, selected)
+    void this.runAttempt(key, attempt, selected.id)
     return this.snapshot(key)
   }
 
@@ -423,11 +582,11 @@ export class OAuthBridge {
     this.assertPiAiKey(key)
     const attempt = this.attempts.get(key)
     if (attempt === undefined || !attempt.active) {
-      throw new BridgeError('NO_ACTIVE_ATTEMPT', `No authorization attempt is running for "${key}".`, 409)
+      throw new BridgeError('NO_ACTIVE_ATTEMPT', `No authorization is running for "${key}".`, 409)
     }
     const pending = attempt.pendingPrompt
     if (pending === undefined || pending.snapshot.id !== promptId) {
-      throw new BridgeError('PROMPT_MISMATCH', 'The prompt is no longer pending for this authorization attempt.', 409)
+      throw new BridgeError('PROMPT_MISMATCH', 'This prompt is no longer pending.', 409)
     }
     attempt.pendingPrompt = undefined
     pending.detach()
@@ -436,8 +595,10 @@ export class OAuthBridge {
   }
 
   /**
-   * Withdraw the running attempt for `key`, if any. Idempotent: cancelling an
-   * idle key still forwards to `authorization.cancel()` as a no-op.
+   * Withdraw the running attempt for `key`, if any. Local attempts only abort
+   * their own controller; host attempts (and idle host-backed keys) forward to
+   * `authorization.cancel()`. This keeps cancelling the synthesized OpenAI
+   * SIWC flow from aborting a host API-key flow on the same key.
    * @param key - credential key to cancel.
    */
   cancel(key: string): void {
@@ -449,7 +610,10 @@ export class OAuthBridge {
       attempt.updatedAt = Date.now()
       this.rejectPending(attempt, abortError('Authorization cancelled'))
     }
-    this.authorization.cancel(key)
+    const forwardToHost = attempt !== undefined
+      ? attempt.source === 'host'
+      : key !== OPENAI_FLOW_KEY || this.hostHasOAuth(key)
+    if (forwardToHost) this.authorization.cancel(key)
   }
 
   /**
@@ -464,7 +628,10 @@ export class OAuthBridge {
     await this.withKeyLock(key, async () => {
       this.cancel(key)
       await this.syncActiveToVault(key)
-      await this.credentials.deleteRecord(key)
+      // Only an OAuth grant is ours to remove; an API-key record belonging to
+      // the user must survive logging out of the OAuth section.
+      const active = await this.credentials.readRecord(key)
+      if (active?.kind === 'grant') await this.credentials.deleteRecord(key)
       const attempt = this.attempts.get(key)
       if (attempt !== undefined && !attempt.active) this.attempts.delete(key)
     })
@@ -487,14 +654,14 @@ export class OAuthBridge {
       const targetKey = vaultKeyFor(provider, slotId)
       const target = await this.credentials.readRecord(targetKey)
       if (target === undefined || target.kind !== 'grant') {
-        throw new BridgeError('NO_ACCOUNT', `No saved account "${slotId}" exists for "${key}".`, 404)
+        throw new BridgeError('NO_ACCOUNT', `No saved account "${slotId}" for "${key}".`, 404)
       }
       // Back up before writing the target; if the target is the currently
       // active account, this updates its vault slot before we re-read it.
       await this.syncActiveToVault(key)
       const latest = await this.credentials.readRecord(targetKey)
       if (latest === undefined || latest.kind !== 'grant') {
-        throw new BridgeError('NO_ACCOUNT', `No saved account "${slotId}" exists for "${key}".`, 404)
+        throw new BridgeError('NO_ACCOUNT', `No saved account "${slotId}" for "${key}".`, 404)
       }
       await this.credentials.modifyRecord(key, async () => latest)
     })
@@ -517,7 +684,7 @@ export class OAuthBridge {
       const targetKey = vaultKeyFor(provider, slotId)
       const target = await this.credentials.readRecord(targetKey)
       if (target === undefined || target.kind !== 'grant') {
-        throw new BridgeError('NO_ACCOUNT', `No saved account "${slotId}" exists for "${key}".`, 404)
+        throw new BridgeError('NO_ACCOUNT', `No saved account "${slotId}" for "${key}".`, 404)
       }
       const active = await this.credentials.readRecord(key)
       const slots = await this.listVaultSlots(provider)
@@ -537,7 +704,7 @@ export class OAuthBridge {
     for (const [key, attempt] of this.attempts) {
       if (attempt.active) {
         attempt.controller.abort()
-        this.authorization.cancel(key)
+        if (attempt.source === 'host') this.authorization.cancel(key)
         this.rejectPending(attempt, abortError('OAuth plugin disposed'))
         attempt.active = false
         attempt.status = 'cancelled'
@@ -549,27 +716,27 @@ export class OAuthBridge {
 
   private assertPiAiKey(key: string): void {
     if (!isPiAiKey(key)) {
-      throw new BridgeError('BAD_KEY', `"${key}" is not a llm-pi-ai credential key.`, 400)
+      throw new BridgeError('BAD_KEY', `"${key}" is not a llm-pi-ai key.`, 400)
     }
   }
 
   private assertSlotId(slotId: string): void {
     if (!isValidSlotId(slotId)) {
-      throw new BridgeError('BAD_SLOT_ID', `"${slotId}" is not a valid account slot id.`, 400)
+      throw new BridgeError('BAD_SLOT_ID', `"${slotId}" is not a valid slot id.`, 400)
     }
   }
 
   /** Refuse switch/remove while any authorization attempt for `key` is running. */
   private assertKeyIdle(key: string): void {
     if (this.authorization.describe(key)?.inFlight === true || this.attempts.get(key)?.active === true) {
-      throw new BridgeError('AUTHORIZATION_IN_FLIGHT', `An authorization attempt for "${key}" is in progress.`, 409)
+      throw new BridgeError('AUTHORIZATION_IN_FLIGHT', `Authorization for "${key}" is running.`, 409)
     }
   }
 
   /** Per-key mutex rejecting overlapping switch/remove/logout operations. */
   private withKeyLock<T>(key: string, action: () => Promise<T>): Promise<T> {
     if (this.busyKeys.has(key)) {
-      return Promise.reject(new BridgeError('ACCOUNT_BUSY', `Another account operation for "${key}" is already running.`, 409))
+      return Promise.reject(new BridgeError('ACCOUNT_BUSY', `Another account operation for "${key}" is running.`, 409))
     }
     this.busyKeys.add(key)
     let result: Promise<T>
@@ -680,7 +847,7 @@ export class OAuthBridge {
       const created = await tryCreate(slotId)
       if (created !== undefined) return created
     }
-    throw new BridgeError('VAULT_SLOT_ID_EXHAUSTED', 'Could not allocate a new account slot id.', 500)
+    throw new BridgeError('VAULT_SLOT_ID_EXHAUSTED', 'Could not allocate a new account slot.', 500)
   }
 
   /**
@@ -739,6 +906,16 @@ export class OAuthBridge {
       delete attempt.error
       if (attempt.controller.signal.aborted) {
         attempt.status = 'cancelled'
+      } else if (attempt.source === 'local') {
+        const outcome = await this.runLocalOpenAI(key, attempt, interaction)
+        if (attempt.controller.signal.aborted) {
+          attempt.status = 'cancelled'
+        } else if (outcome === 'authorized') {
+          attempt.status = 'authorized'
+          await this.syncActiveToVault(key)
+        } else {
+          attempt.status = 'cancelled'
+        }
       } else {
         const outcome = await this.authorization.begin({
           key,
@@ -762,6 +939,71 @@ export class OAuthBridge {
       this.rejectPending(attempt, abortError('Authorization attempt finished'))
       attempt.active = false
       attempt.updatedAt = Date.now()
+    }
+  }
+
+  /**
+   * Run the local Sign in with ChatGPT flow and commit its grant to
+   * `llm-pi-ai/openai`. Cancellation state is rechecked before and after the
+   * write; a cancel that lands too late rolls the grant back when the record
+   * is still ours.
+   */
+  private async runLocalOpenAI(
+    key: string,
+    attempt: Attempt,
+    interaction: AuthorizationInteractionLike,
+  ): Promise<'authorized' | 'cancelled'> {
+    const signal = attempt.controller.signal
+    const result = await this.loginOpenAIChatGPT({
+      signal,
+      notify: notice => {
+        interaction.notify(notice)
+      },
+      prompt: prompt => interaction.prompt(prompt),
+    }, { credentials: this.credentials })
+    if (signal.aborted) return 'cancelled'
+    const record = grantRecordFromLogin(result)
+    const committed = await this.commitLocalGrant(key, signal, record)
+    return committed ? 'authorized' : 'cancelled'
+  }
+
+  /** Write a local grant with pre/post cancellation checks and rollback. */
+  private async commitLocalGrant(key: string, signal: AbortSignal, record: CredentialRecordLike): Promise<boolean> {
+    if (signal.aborted) return false
+    let previous: CredentialRecordLike | undefined
+    let wrote = false
+    await this.credentials.modifyRecord(key, async (current) => {
+      if (signal.aborted) return undefined
+      previous = current
+      wrote = true
+      return record
+    })
+    if (!wrote) return false
+    if (signal.aborted) {
+      await this.rollbackLocalGrant(key, record, previous)
+      return false
+    }
+    return true
+  }
+
+  /** Best-effort rollback of a local grant written just as cancellation landed. */
+  private async rollbackLocalGrant(
+    key: string,
+    written: CredentialRecordLike,
+    previous: CredentialRecordLike | undefined,
+  ): Promise<void> {
+    try {
+      const current = await this.credentials.readRecord(key)
+      if (!sameGrantPayload(current, written)) return
+      if (previous === undefined) {
+        await this.credentials.deleteRecord(key)
+        return
+      }
+      await this.credentials.modifyRecord(key, async (latest) => (
+        sameGrantPayload(latest, written) ? previous : undefined
+      ))
+    } catch {
+      // Keep the cancelled outcome even if the store cannot roll back.
     }
   }
 

@@ -161,47 +161,51 @@ window.__ModuleLoader__.load({
       var TEXT = {
         sectionTitle: ["OAuth \u767B\u5F55", "OAuth sign-in"],
         sectionDescription: [
-          "\u7BA1\u7406\u5185\u7F6E llm-pi-ai \u63D0\u4F9B\u5546\u7684 OAuth \u767B\u5F55\u4E0E\u5DF2\u4FDD\u5B58\u8D26\u53F7\uFF1B\u767B\u5F55\u540E\u524D\u5F80 Settings \u2192 Models \u6DFB\u52A0 openai-codex \u63D0\u4F9B\u5546\u5373\u53EF\u5728\u5BF9\u8BDD\u4E2D\u9009\u7528\u6A21\u578B\u3002",
-          "Manage OAuth sign-in and saved accounts for built-in llm-pi-ai providers. After signing in, add the openai-codex provider in Settings \u2192 Models to use its models in chats."
+          "\u7BA1\u7406 llm-pi-ai OAuth \u8D26\u53F7\u3002\u767B\u5F55\u540E\u5728 Settings \u2192 Models \u6DFB\u52A0\u5BF9\u5E94\u63D0\u4F9B\u5546\uFF08openai / openai-codex\uFF09\u5373\u53EF\u4F7F\u7528\u3002",
+          "Manage llm-pi-ai OAuth accounts. After signing in, add the provider (openai or openai-codex) in Settings \u2192 Models to use it."
         ],
-        loading: ["\u6B63\u5728\u52A0\u8F7D\u767B\u5F55\u72B6\u6001\u2026", "Loading sign-in status\u2026"],
+        siwcGuide: [
+          "\u4E0D\u8BBE apiKeyEnv\uFF1BOAuth \u767B\u5F55\u5C06\u8986\u76D6\u73B0\u6709 API Key",
+          "No apiKeyEnv; OAuth sign-in overwrites the existing API key"
+        ],
+        loading: ["\u52A0\u8F7D\u4E2D\u2026", "Loading\u2026"],
         loadFailed: ["\u52A0\u8F7D\u5931\u8D25", "Failed to load"],
         retry: ["\u91CD\u8BD5", "Retry"],
-        noFlows: ["\u672A\u53D1\u73B0\u53EF\u7528\u7684 llm-pi-ai \u767B\u5F55\u6D41\u3002", "No llm-pi-ai sign-in flows are available."],
+        noFlows: ["\u6CA1\u6709\u53EF\u7528\u7684 llm-pi-ai \u767B\u5F55\u65B9\u5F0F\u3002", "No llm-pi-ai sign-in methods available."],
         emptyState: [
-          "\u8FD8\u6CA1\u6709\u5DF2\u6DFB\u52A0\u7684 OAuth \u8D26\u53F7\u3002\u70B9\u51FB\u4E0B\u65B9\u300C\u6DFB\u52A0 OAuth \u63D0\u4F9B\u5546\u300D\u5F00\u59CB\u767B\u5F55\u3002",
-          "No OAuth accounts added yet. Use \u201CAdd OAuth provider\u201D below to sign in."
+          "\u8FD8\u6CA1\u6709 OAuth \u8D26\u53F7\u3002",
+          "No OAuth accounts yet."
         ],
         planType: ["\u8BA2\u9605\u7C7B\u578B", "Plan"],
         logout: ["\u9000\u51FA", "Sign out"],
         addAccount: ["\u6DFB\u52A0\u8D26\u53F7", "Add account"],
         addProvider: ["\u6DFB\u52A0 OAuth \u63D0\u4F9B\u5546", "Add OAuth provider"],
-        chooseProvider: ["\u9009\u62E9\u8981\u767B\u5F55\u7684\u63D0\u4F9B\u5546", "Choose a provider to sign in"],
+        chooseProvider: ["\u9009\u62E9\u63D0\u4F9B\u5546", "Choose a provider"],
         savedAccounts: ["\u5DF2\u4FDD\u5B58\u8D26\u53F7", "Saved accounts"],
         currentAccount: ["\u5F53\u524D\u4F7F\u7528", "Current"],
         switchAccount: ["\u5207\u6362", "Switch"],
         removeAccount: ["\u5220\u9664", "Remove"],
         confirmRemove: ["\u786E\u8BA4\u5220\u9664", "Confirm remove"],
         mutationBlocked: [
-          "\u6388\u6743\u6216\u5207\u6362\u8FDB\u884C\u4E2D\uFF0C\u6682\u65F6\u7981\u6B62\u64CD\u4F5C",
-          "Authorization or switching is in progress \u2014 account actions are temporarily disabled."
+          "\u6388\u6743\u6216\u5207\u6362\u8FDB\u884C\u4E2D\uFF0C\u6682\u4E0D\u53EF\u64CD\u4F5C",
+          "Unavailable while signing in or switching"
         ],
         cancel: ["\u53D6\u6D88", "Cancel"],
         submit: ["\u63D0\u4EA4", "Submit"],
         running: ["\u767B\u5F55\u4E2D\u2026", "Signing in\u2026"],
-        authorizedFeedback: ["\u767B\u5F55\u6210\u529F\uFF0C\u51ED\u636E\u5DF2\u4FDD\u5B58\u3002", "Signed in \u2014 credentials saved."],
-        cancelledFeedback: ["\u5DF2\u53D6\u6D88\u672C\u6B21\u767B\u5F55", "Sign in cancelled."],
-        waiting: ["\u7B49\u5F85\u6388\u6743\u5B8C\u6210\u2026", "Waiting for authorization\u2026"],
+        authorizedFeedback: ["\u767B\u5F55\u6210\u529F\uFF0C\u51ED\u636E\u5DF2\u4FDD\u5B58\u3002", "Signed in; credentials saved."],
+        cancelledFeedback: ["\u5DF2\u53D6\u6D88\u767B\u5F55", "Sign-in cancelled"],
+        waiting: ["\u7B49\u5F85\u6388\u6743\u2026", "Waiting for authorization\u2026"],
         authorizationLink: ["\u6388\u6743\u94FE\u63A5", "Authorization link"],
         browserGuide: [
-          "\u672C\u9875\u9762\u4E0D\u4F1A\u81EA\u52A8\u6253\u5F00\u6D4F\u89C8\u5668\uFF0C\u8BF7\u590D\u5236\u4E0B\u65B9\u94FE\u63A5\u5230\u6D4F\u89C8\u5668\u5B8C\u6210\u6388\u6743\uFF1B\u82E5\u672A\u81EA\u52A8\u56DE\u8C03\uFF0C\u8BF7\u5C06\u8DF3\u8F6C\u540E\u7684\u56DE\u8C03 URL \u7C98\u8D34\u5230\u4E0B\u65B9\u8F93\u5165\u6846\u3002",
-          "This page will not open a browser automatically. Copy the link below into your browser to complete authorization; if the callback does not complete automatically, paste the redirected callback URL into the input below."
+          "\u590D\u5236\u4E0B\u65B9\u94FE\u63A5\u5230\u6D4F\u89C8\u5668\u5B8C\u6210\u6388\u6743\uFF1B\u672C\u9875\u4E0D\u4F1A\u81EA\u52A8\u6253\u5F00\u6D4F\u89C8\u5668\u3002",
+          "Copy the link below into your browser to authorize; this page never opens one."
         ],
         deviceCode: ["\u8BBE\u5907\u7801", "Device code"],
-        otherSessionInFlight: ["\u5176\u4ED6\u4F1A\u8BDD\u6B63\u5728\u8FDB\u884C\u6388\u6743", "Another session is authorizing."],
+        otherSessionInFlight: ["\u5176\u4ED6\u4F1A\u8BDD\u6B63\u5728\u767B\u5F55", "Another session is signing in."],
         copy: ["\u590D\u5236", "Copy"],
         copied: ["\u5DF2\u590D\u5236", "Copied"],
-        copyFailed: ["\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u9009\u62E9\u6587\u672C\u5E76\u590D\u5236\u3002", "Copy failed \u2014 select the text and copy it manually."],
+        copyFailed: ["\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u590D\u5236\u3002", "Copy failed; copy it manually."],
         pasteLabel: ["\u7C98\u8D34\u56DE\u8C03 URL \u6216\u6388\u6743\u7801", "Paste the callback URL or authorization code"],
         chooseMethod: ["\u9009\u62E9\u767B\u5F55\u65B9\u5F0F", "Choose a sign-in method"],
         submitFailed: ["\u64CD\u4F5C\u5931\u8D25", "Action failed"]
@@ -794,7 +798,7 @@ window.__ModuleLoader__.load({
             }
           },
           tr("logout")
-        )))), showCredentialLine && /* @__PURE__ */ React2.createElement(
+        )))), flow.key === "llm-pi-ai/openai" && /* @__PURE__ */ React2.createElement("p", { className: "dsh-oauth-guide" }, tr("siwcGuide")), showCredentialLine && /* @__PURE__ */ React2.createElement(
           AccountLine,
           {
             label: email ?? accountId ?? "",
@@ -1037,7 +1041,8 @@ window.__ModuleLoader__.load({
               }
             },
             /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-picker-name" }, flow.label),
-            /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-key" }, flow.key)
+            /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-key" }, flow.key),
+            flow.key === "llm-pi-ai/openai" && /* @__PURE__ */ React2.createElement("span", { className: "dsh-oauth-option-description" }, tr("siwcGuide"))
           );
         })), addError !== null && /* @__PURE__ */ React2.createElement("div", { role: "alert", className: "dsh-oauth-error" }, addError)) : /* @__PURE__ */ React2.createElement(
           "button",

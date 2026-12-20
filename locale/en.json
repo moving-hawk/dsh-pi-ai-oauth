@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "OAuth sign-in",
-    "description": "Adds an OAuth sign-in section under Settings for built-in llm-pi-ai providers such as OpenAI Codex. Copy the browser authorization link (no window opens automatically) or use a device code, paste a callback URL manually, view sanitized account and expiry status, save multiple accounts, switch or remove saved accounts, cancel a running attempt, or sign out the current account. Enable the provider under Settings → Models first to use its models in chats."
+    "description": "Manage llm-pi-ai OAuth accounts for OpenAI (SIWC) and OpenAI Codex."
   }
 }

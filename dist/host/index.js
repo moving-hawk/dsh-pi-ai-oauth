@@ -1,7 +1,362 @@
 // src/host/bridge.ts
-import { createHash, randomBytes } from "node:crypto";
+import { createHash as createHash2, randomBytes as randomBytes2 } from "node:crypto";
+
+// src/host/openai-chatgpt-oauth.ts
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+var OPENAI_CHATGPT_AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize";
+var OPENAI_CHATGPT_TOKEN_URL = "https://auth.openai.com/api/accounts/oauth/token";
+var OPENAI_CHATGPT_DYNAMIC_CLIENT_ID = "dynamic_agent_client";
+var OPENAI_CHATGPT_AGENT_NAME_HINT = "Pi";
+var OPENAI_CHATGPT_RESOURCE = "https://api.openai.com/v1";
+var OPENAI_CHATGPT_CALLBACK_HOST = "127.0.0.1";
+var OPENAI_CHATGPT_CALLBACK_PORT = 1455;
+var OPENAI_CHATGPT_CALLBACK_PATH = "/auth/callback";
+var OPENAI_CHATGPT_REDIRECT_URI = `http://${OPENAI_CHATGPT_CALLBACK_HOST}:${OPENAI_CHATGPT_CALLBACK_PORT}${OPENAI_CHATGPT_CALLBACK_PATH}`;
+var OPENAI_CHATGPT_DIRECT_TOKEN_SCOPE = "chatgpt.tokens.use.direct";
+var OPENAI_CHATGPT_SCOPE = `openid profile email offline_access resource.invoke ${OPENAI_CHATGPT_DIRECT_TOKEN_SCOPE}`;
+var OPENAI_CHATGPT_EXPIRY_MARGIN_MS = 18e4;
+var OPENAI_DEVICE_ID_RECORD_KEY = "pi-ai-oauth/openai-device-id";
+var UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isPlainRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function abortError(reason) {
+  const message = typeof reason === "string" && reason.trim() !== "" ? reason : "Login cancelled";
+  const error = new Error(message);
+  error.name = "AbortError";
+  return error;
+}
+function throwIfAborted(signal) {
+  if (signal.aborted) throw abortError(signal.reason);
+}
+function requireTokenString(value, field) {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error(`OpenAI OAuth token response has invalid ${field}`);
+  }
+  return value;
+}
+function readDeviceId(record) {
+  if (record === void 0 || record.kind !== "grant" || !isPlainRecord(record.payload)) return void 0;
+  const value = record.payload.deviceId;
+  if (typeof value !== "string" || !UUID_PATTERN.test(value)) return void 0;
+  return value.toLowerCase();
+}
+async function getOrCreateOpenAIDeviceId(credentials) {
+  let generated;
+  const stored = await credentials.modifyRecord(OPENAI_DEVICE_ID_RECORD_KEY, async (current) => {
+    if (readDeviceId(current) !== void 0) return current;
+    generated = randomUUID();
+    return { kind: "grant", payload: { deviceId: generated } };
+  });
+  const resolved = readDeviceId(stored) ?? generated;
+  if (resolved === void 0) {
+    throw new Error("Sign in with ChatGPT requires a device ID (UUID) for this installation");
+  }
+  return resolved;
+}
+function openAIAgentHostId(deviceId) {
+  if (!UUID_PATTERN.test(deviceId)) {
+    throw new Error("Sign in with ChatGPT requires a device ID (UUID) for this installation");
+  }
+  return `urn:uuid:${deviceId.toLowerCase()}`;
+}
+function decodeJwtPayload(token) {
+  const parts = token.split(".");
+  const encoded = parts[1];
+  if (encoded === void 0 || encoded === "") return void 0;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    return isPlainRecord(parsed) ? parsed : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function metadataFromIdToken(idToken, expectedNonce) {
+  const payload = decodeJwtPayload(idToken);
+  if (payload === void 0) throw new Error("Invalid OpenAI ID token");
+  if (payload.nonce !== expectedNonce) throw new Error("OpenAI ID token nonce mismatch");
+  const metadata = {};
+  const auth = payload["https://api.openai.com/auth"];
+  if (isPlainRecord(auth)) {
+    if (typeof auth.chatgpt_account_id === "string" && auth.chatgpt_account_id !== "") {
+      metadata.accountId = auth.chatgpt_account_id;
+    }
+    if (typeof auth.chatgpt_plan_type === "string" && auth.chatgpt_plan_type !== "") {
+      metadata.planType = auth.chatgpt_plan_type;
+    }
+  }
+  const profile = payload["https://api.openai.com/profile"];
+  const email = isPlainRecord(profile) && typeof profile.email === "string" ? profile.email : typeof payload.email === "string" ? payload.email : void 0;
+  if (email !== void 0 && email !== "") metadata.email = email;
+  if (typeof payload.sub === "string" && payload.sub !== "") metadata.sub = payload.sub;
+  return metadata;
+}
+function authorizationResultFromCallback(url, expectedState) {
+  const state = url.searchParams.get("state");
+  if (state === null || state === "") throw new Error("Missing OAuth state");
+  if (state !== expectedState) throw new Error("OAuth state mismatch");
+  const code = url.searchParams.get("code");
+  if (code === null || code === "") throw new Error("Missing authorization code");
+  const clientId = url.searchParams.get("client_id")?.trim();
+  if (clientId === void 0 || clientId === "") {
+    throw new Error("Callback missing client ID");
+  }
+  return { code, clientId };
+}
+function authorizationResultFromManualInput(input, expectedState, redirectUri) {
+  let url;
+  try {
+    url = new URL(input.trim());
+  } catch {
+    throw new Error("Paste the full callback URL");
+  }
+  const expected = new URL(redirectUri);
+  if (url.origin !== expected.origin || url.pathname !== expected.pathname) {
+    throw new Error(`Callback URL must start with ${redirectUri}`);
+  }
+  const error = url.searchParams.get("error");
+  if (error !== null && error !== "") {
+    throw new Error(`ChatGPT authorization failed: ${error}`);
+  }
+  return authorizationResultFromCallback(url, expectedState);
+}
+function escapeHtml(value) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+function pageHtml(title, message, details) {
+  const detailBlock = details === void 0 ? "" : `<p>${escapeHtml(details)}</p>`;
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(title)}</title>
+</head>
+<body>
+  <main>
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(message)}</p>
+    ${detailBlock}
+  </main>
+</body>
+</html>`;
+}
+function sendHtml(response, status, body) {
+  if (response.writableEnded) return;
+  response.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+  response.end(body);
+}
+function startCallbackServer(expectedState, callbackPath, host, port) {
+  return new Promise((resolve, reject) => {
+    let resolveResult = () => {
+    };
+    let rejectResult = () => {
+    };
+    const result = new Promise((resolvePromise, rejectPromise) => {
+      resolveResult = resolvePromise;
+      rejectResult = rejectPromise;
+    });
+    const handleRequest = (request, response) => {
+      try {
+        const url = new URL(request.url ?? "/", "http://127.0.0.1");
+        if (url.pathname !== callbackPath) {
+          sendHtml(response, 404, pageHtml("Authentication failed", "Callback route not found."));
+          return;
+        }
+        const state = url.searchParams.get("state");
+        if (state === null || state === "") {
+          sendHtml(response, 400, pageHtml("Authentication failed", "Missing OAuth state"));
+          return;
+        }
+        if (state !== expectedState) {
+          sendHtml(response, 400, pageHtml("Authentication failed", "OAuth state mismatch"));
+          return;
+        }
+        const error = url.searchParams.get("error");
+        if (error !== null && error !== "") {
+          sendHtml(response, 400, pageHtml(
+            "Authentication failed",
+            "ChatGPT was not connected.",
+            `Error: ${error}`
+          ));
+          rejectResult(new Error(`ChatGPT authorization failed: ${error}`));
+          return;
+        }
+        let authorizationResult;
+        try {
+          authorizationResult = authorizationResultFromCallback(url, expectedState);
+        } catch (reason) {
+          const message = reason instanceof Error ? reason.message : "Invalid callback";
+          sendHtml(response, 400, pageHtml("Authentication failed", message));
+          return;
+        }
+        sendHtml(response, 200, pageHtml(
+          "Authentication successful",
+          "Signed in. You can close this window."
+        ));
+        resolveResult(authorizationResult);
+      } catch {
+        sendHtml(response, 500, pageHtml("Authentication failed", "Internal error while processing the callback."));
+      }
+    };
+    const server = createServer(handleRequest);
+    const onListening = () => {
+      server.removeListener("error", onError);
+      server.on("error", (error) => {
+        rejectResult(error instanceof Error ? error : new Error(String(error)));
+      });
+      const address = server.address();
+      const boundPort = typeof address === "object" && address !== null ? address.port : port;
+      resolve({ server, port: boundPort, result });
+    };
+    const onError = (error) => {
+      server.removeListener("listening", onListening);
+      const code = error.code;
+      if (code === "EADDRINUSE") {
+        reject(new Error(
+          `Port ${port} is in use. Cancel the other login and try again.`
+        ));
+        return;
+      }
+      reject(error);
+    };
+    server.once("listening", onListening);
+    server.once("error", onError);
+    server.listen(port, host);
+  });
+}
+async function requestToken(body, signal, tokenUrl, fetchImpl) {
+  let response;
+  try {
+    response = await fetchImpl(tokenUrl, {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      body,
+      signal
+    });
+  } catch (error) {
+    if (signal.aborted) throw abortError(signal.reason);
+    throw error;
+  }
+  if (!response.ok) {
+    throw new Error(`OpenAI OAuth token request failed with status ${response.status}`);
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error("OpenAI OAuth token response must be a JSON object");
+  }
+  if (!isPlainRecord(data)) throw new Error("OpenAI OAuth token response must be a JSON object");
+  return data;
+}
+function credentialFromTokenResponse(token, clientId, expiryMarginMs, expectedNonce) {
+  const access = requireTokenString(token.access_token, "access_token");
+  const refresh = requireTokenString(token.refresh_token, "refresh_token");
+  const idToken = requireTokenString(token.id_token, "id_token");
+  const scope = requireTokenString(token.scope, "scope");
+  const expiresIn = token.expires_in;
+  if (typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0) {
+    throw new Error("OpenAI OAuth token response has invalid expires_in");
+  }
+  const scopes = scope.trim().split(/\s+/).filter(Boolean);
+  if (!scopes.includes(OPENAI_CHATGPT_DIRECT_TOKEN_SCOPE)) {
+    throw new Error(`OpenAI OAuth grant did not include ${OPENAI_CHATGPT_DIRECT_TOKEN_SCOPE}`);
+  }
+  const grant = {
+    type: "oauth",
+    access,
+    refresh,
+    expires: Date.now() + expiresIn * 1e3 - expiryMarginMs,
+    clientId,
+    scopes
+  };
+  return { grant, metadata: metadataFromIdToken(idToken, expectedNonce) };
+}
+async function loginOpenAIChatGPT(interaction, options) {
+  const flowSignal = interaction.signal ?? new AbortController().signal;
+  throwIfAborted(flowSignal);
+  const deviceId = await getOrCreateOpenAIDeviceId(options.credentials);
+  throwIfAborted(flowSignal);
+  const hostId = openAIAgentHostId(deviceId);
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const state = randomBytes(32).toString("base64url");
+  const nonce = randomBytes(32).toString("base64url");
+  const callbackHost = options.callbackHost ?? OPENAI_CHATGPT_CALLBACK_HOST;
+  const callbackPort = options.callbackPort ?? OPENAI_CHATGPT_CALLBACK_PORT;
+  const requestedRedirectUri = options.redirectUri;
+  const callbackPath = requestedRedirectUri !== void 0 ? new URL(requestedRedirectUri).pathname : OPENAI_CHATGPT_CALLBACK_PATH;
+  const manualAbort = new AbortController();
+  let callback;
+  try {
+    callback = await startCallbackServer(state, callbackPath, callbackHost, callbackPort);
+    const redirectUri = requestedRedirectUri ?? `http://${callbackHost}:${callback.port}${callbackPath}`;
+    const authorizationUrl = new URL(options.authorizeUrl ?? OPENAI_CHATGPT_AUTHORIZE_URL);
+    authorizationUrl.search = new URLSearchParams({
+      client_id: OPENAI_CHATGPT_DYNAMIC_CLIENT_ID,
+      agent_name_hint: options.agentName ?? OPENAI_CHATGPT_AGENT_NAME_HINT,
+      ext_agent_host_id: hostId,
+      response_type: "code",
+      redirect_uri: redirectUri,
+      resource: options.resource ?? OPENAI_CHATGPT_RESOURCE,
+      scope: OPENAI_CHATGPT_SCOPE,
+      state,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      nonce
+    }).toString();
+    interaction.notify({
+      message: "Open the link below to sign in.",
+      url: authorizationUrl.toString()
+    });
+    const promptSignal = AbortSignal.any([manualAbort.signal, flowSignal]);
+    const manualCode = interaction.prompt({
+      kind: "secret",
+      message: "Paste redirect URL",
+      placeholder: redirectUri,
+      signal: promptSignal
+    }).then((input) => authorizationResultFromManualInput(input, state, redirectUri));
+    const authorization = await Promise.race([callback.result, manualCode]);
+    throwIfAborted(flowSignal);
+    interaction.notify({ message: "Exchanging code\u2026" });
+    const token = await requestToken(new URLSearchParams({
+      grant_type: "authorization_code",
+      client_id: authorization.clientId,
+      code: authorization.code,
+      code_verifier: verifier,
+      redirect_uri: redirectUri,
+      resource: options.resource ?? OPENAI_CHATGPT_RESOURCE
+    }), flowSignal, options.tokenUrl ?? OPENAI_CHATGPT_TOKEN_URL, options.fetch ?? fetch);
+    throwIfAborted(flowSignal);
+    return credentialFromTokenResponse(
+      token,
+      authorization.clientId,
+      options.expiryMarginMs ?? OPENAI_CHATGPT_EXPIRY_MARGIN_MS,
+      nonce
+    );
+  } catch (error) {
+    if (flowSignal.aborted) throw abortError(flowSignal.reason);
+    throw error;
+  } finally {
+    manualAbort.abort();
+    if (callback !== void 0) {
+      callback.server.close();
+      callback.server.closeAllConnections();
+    }
+  }
+}
+
+// src/host/bridge.ts
 var PI_AI_SCOPE = "llm-pi-ai";
-var PRIMARY_FLOW_KEY = "llm-pi-ai/openai-codex";
+var OPENAI_FLOW_KEY = "llm-pi-ai/openai";
+var OPENAI_CODEX_FLOW_KEY = "llm-pi-ai/openai-codex";
+var OPENAI_SIWC_LABEL = "OpenAI (SIWC)";
+var OPENAI_SIWC_METHOD_LABEL = "Sign in with ChatGPT";
 var VAULT_SCOPE = "pi-ai-oauth";
 var KEY_SEGMENT_PATTERN = /^[a-z][a-z0-9-]*$/;
 var SLOT_ID_PATTERN = /^[a-z0-9]{4,32}$/;
@@ -15,7 +370,7 @@ var BridgeError = class extends Error {
     this.status = status;
   }
 };
-function isPlainRecord(value) {
+function isPlainRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function isPiAiKey(key) {
@@ -42,7 +397,7 @@ function parseVaultSlotId(vaultKey, provider) {
   const slotId = vaultKey.slice(prefix.length);
   return SLOT_ID_PATTERN.test(slotId) ? slotId : void 0;
 }
-function abortError(message = "The operation was aborted") {
+function abortError2(message = "The operation was aborted") {
   const error = new Error(message);
   error.name = "AbortError";
   return error;
@@ -67,42 +422,47 @@ function clonePrompt(prompt) {
   if (prompt.options !== void 0) clone.options = prompt.options.map((option) => ({ ...option }));
   return clone;
 }
-function decodeJwtPayload(token) {
+function decodeJwtPayload2(token) {
   const parts = token.split(".");
   const encoded = parts[1];
   if (encoded === void 0 || encoded === "") return void 0;
   try {
     const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
-    return isPlainRecord(parsed) ? parsed : void 0;
+    return isPlainRecord2(parsed) ? parsed : void 0;
   } catch {
     return void 0;
   }
 }
 function decodeCredentialClaims(access) {
   if (typeof access !== "string" || access === "") return {};
-  const jwt = decodeJwtPayload(access);
+  const jwt = decodeJwtPayload2(access);
   if (jwt === void 0) return {};
   const profile = jwt["https://api.openai.com/profile"];
   const auth = jwt["https://api.openai.com/auth"];
-  const profileEmail = isPlainRecord(profile) && typeof profile.email === "string" ? profile.email : void 0;
+  const profileEmail = isPlainRecord2(profile) && typeof profile.email === "string" ? profile.email : void 0;
   const topLevelEmail = typeof jwt.email === "string" ? jwt.email : void 0;
-  const planType = isPlainRecord(auth) && typeof auth.chatgpt_plan_type === "string" ? auth.chatgpt_plan_type : void 0;
+  const planType = isPlainRecord2(auth) && typeof auth.chatgpt_plan_type === "string" ? auth.chatgpt_plan_type : void 0;
+  const jwtAccountId = isPlainRecord2(auth) && typeof auth.chatgpt_account_id === "string" ? auth.chatgpt_account_id : void 0;
   const claims = {};
   const email = profileEmail ?? topLevelEmail;
   if (email !== void 0 && email !== "") claims.email = email;
   if (planType !== void 0 && planType !== "") claims.planType = planType;
+  if (jwtAccountId !== void 0 && jwtAccountId !== "") claims.accountId = jwtAccountId;
   return claims;
 }
 function sanitizeCredential(record) {
-  if (record === void 0) return { configured: false };
+  if (record === void 0 || record.kind !== "grant") return { configured: false };
   const status = { configured: true };
-  if (record.kind === "grant" && isPlainRecord(record.payload)) {
-    const { accountId, expires, access } = record.payload;
-    if (typeof accountId === "string" && accountId !== "") status.accountId = accountId;
-    if (typeof expires === "number" && Number.isFinite(expires)) status.expiresAt = expires;
+  if (isPlainRecord2(record.payload)) {
+    const { accountId, expires, access, email: storedEmail, planType: storedPlanType } = record.payload;
     const claims = decodeCredentialClaims(access);
-    if (claims.email !== void 0) status.email = claims.email;
-    if (claims.planType !== void 0) status.planType = claims.planType;
+    const resolvedAccountId = typeof accountId === "string" && accountId !== "" ? accountId : claims.accountId;
+    if (resolvedAccountId !== void 0 && resolvedAccountId !== "") status.accountId = resolvedAccountId;
+    if (typeof expires === "number" && Number.isFinite(expires)) status.expiresAt = expires;
+    const resolvedEmail = claims.email ?? (typeof storedEmail === "string" && storedEmail !== "" ? storedEmail : void 0);
+    if (resolvedEmail !== void 0) status.email = resolvedEmail;
+    const resolvedPlanType = claims.planType ?? (typeof storedPlanType === "string" && storedPlanType !== "" ? storedPlanType : void 0);
+    if (resolvedPlanType !== void 0) status.planType = resolvedPlanType;
   }
   return status;
 }
@@ -112,7 +472,7 @@ function findMatchingSlot(status, slots) {
     if (match !== void 0) return match;
   }
   if (status.email !== void 0) {
-    const match = slots.find((slot) => slot.status.email === status.email);
+    const match = slots.find((slot) => slot.status.email === status.email && !(status.accountId !== void 0 && slot.status.accountId !== void 0 && slot.status.accountId !== status.accountId));
     if (match !== void 0) return match;
   }
   if (status.accountId === void 0 && status.email === void 0) {
@@ -132,7 +492,7 @@ function identityKey(record) {
   }
 }
 function slotIdFor(identity) {
-  return createHash("sha256").update(identity).digest("hex").slice(0, 8);
+  return createHash2("sha256").update(identity).digest("hex").slice(0, 8);
 }
 function savedAccountFor(slot, activeSlotId) {
   const account = { slotId: slot.slotId, active: slot.slotId === activeSlotId };
@@ -142,9 +502,68 @@ function savedAccountFor(slot, activeSlotId) {
   if (slot.status.expiresAt !== void 0) account.expiresAt = slot.status.expiresAt;
   return account;
 }
+function oauthMethodOf(flow) {
+  return flow.methods.find((method) => method.id === "oauth");
+}
+function hasOAuthMethod(flow) {
+  return oauthMethodOf(flow) !== void 0;
+}
+function flowRank(key) {
+  if (key === OPENAI_FLOW_KEY) return 0;
+  if (key === OPENAI_CODEX_FLOW_KEY) return 1;
+  return 2;
+}
+function effectiveFlowFromEntry(entry) {
+  if (!isPiAiKey(entry.key)) return void 0;
+  if (entry.key === OPENAI_FLOW_KEY && !hasOAuthMethod(entry)) {
+    return {
+      key: entry.key,
+      label: OPENAI_SIWC_LABEL,
+      methods: [{ id: "oauth", label: OPENAI_SIWC_METHOD_LABEL }],
+      inFlight: entry.inFlight,
+      source: "local"
+    };
+  }
+  if (!hasOAuthMethod(entry)) return void 0;
+  return {
+    key: entry.key,
+    label: entry.label,
+    methods: entry.methods.map((method) => ({ id: method.id, label: method.label })),
+    inFlight: entry.inFlight,
+    source: "host"
+  };
+}
+function grantRecordFromLogin(result) {
+  const payload = {
+    type: result.grant.type,
+    access: result.grant.access,
+    refresh: result.grant.refresh,
+    expires: result.grant.expires,
+    clientId: result.grant.clientId,
+    scopes: [...result.grant.scopes]
+  };
+  const accountId = result.metadata.accountId;
+  const email = result.metadata.email;
+  const sub = result.metadata.sub;
+  if (accountId !== void 0 && accountId !== "") {
+    payload.accountId = accountId;
+  } else if (email === void 0 || email === "") {
+    const fallback = sub !== void 0 && sub !== "" ? sub : result.grant.clientId;
+    payload.accountId = fallback;
+  }
+  if (email !== void 0 && email !== "") payload.email = email;
+  if (result.metadata.planType !== void 0 && result.metadata.planType !== "") payload.planType = result.metadata.planType;
+  return { kind: "grant", payload };
+}
+function sameGrantPayload(record, expected) {
+  if (record === void 0 || record.kind !== "grant" || expected.kind !== "grant") return false;
+  if (!isPlainRecord2(record.payload) || !isPlainRecord2(expected.payload)) return false;
+  return record.payload.type === expected.payload.type && record.payload.access === expected.payload.access && record.payload.refresh === expected.payload.refresh && record.payload.expires === expected.payload.expires && record.payload.clientId === expected.payload.clientId;
+}
 var OAuthBridge = class {
   authorization;
   credentials;
+  loginOpenAIChatGPT;
   attempts = /* @__PURE__ */ new Map();
   /** Keys whose account mutation (switch/remove/logout) is currently in progress. */
   busyKeys = /* @__PURE__ */ new Set();
@@ -154,29 +573,45 @@ var OAuthBridge = class {
   constructor(deps) {
     this.authorization = deps.authorization;
     this.credentials = deps.credentials;
+    this.loginOpenAIChatGPT = deps.loginOpenAIChatGPT ?? loginOpenAIChatGPT;
+  }
+  /** Resolve the flow this plugin drives for `key`, synthesizing OpenAI SIWC. */
+  effectiveFlow(key) {
+    const entry = this.authorization.describe(key);
+    return entry === void 0 ? void 0 : effectiveFlowFromEntry(entry);
+  }
+  /** Whether the host itself provides an OAuth method for `key`. */
+  hostHasOAuth(key) {
+    const entry = this.authorization.describe(key);
+    return entry !== void 0 && hasOAuthMethod(entry);
   }
   /**
    * List every `llm-pi-ai/*` flow with sanitized credential status and the
-   * current attempt snapshot. `llm-pi-ai/openai-codex` is pinned first.
+   * current attempt snapshot. `openai` (SIWC) is pinned first and
+   * `openai-codex` second.
    * @returns flow summaries in display order.
    */
   async listFlows() {
-    const entries = this.authorization.list().filter((entry) => isPiAiKey(entry.key) && entry.methods.some((method) => method.id === "oauth"));
+    const flows = [];
+    for (const entry of this.authorization.list()) {
+      const flow = effectiveFlowFromEntry(entry);
+      if (flow !== void 0) flows.push(flow);
+    }
     const summaries = [];
-    for (const entry of entries) {
-      const { credentialStatus, accounts } = await this.readAccountState(entry.key);
+    for (const flow of flows) {
+      const { credentialStatus, accounts } = await this.readAccountState(flow.key);
       summaries.push({
-        key: entry.key,
-        label: entry.label,
-        methods: entry.methods.map((method) => ({ id: method.id, label: method.label })),
-        inFlight: entry.inFlight,
+        key: flow.key,
+        label: flow.label,
+        methods: flow.methods.map((method) => ({ id: method.id, label: method.label })),
+        inFlight: flow.inFlight,
         credentialStatus,
-        attempt: this.snapshot(entry.key),
+        attempt: this.snapshot(flow.key),
         accounts,
-        switching: this.busyKeys.has(entry.key)
+        switching: this.busyKeys.has(flow.key)
       });
     }
-    summaries.sort((a, b) => Number(b.key === PRIMARY_FLOW_KEY) - Number(a.key === PRIMARY_FLOW_KEY));
+    summaries.sort((a, b) => flowRank(a.key) - flowRank(b.key));
     return summaries;
   }
   /**
@@ -190,32 +625,33 @@ var OAuthBridge = class {
    */
   begin(key, method) {
     this.assertPiAiKey(key);
-    const flow = this.authorization.describe(key);
-    if (flow === void 0 || !flow.methods.some((candidate) => candidate.id === "oauth")) {
-      throw new BridgeError("NO_FLOW", `No authorization flow is registered for "${key}".`, 404);
+    const flow = this.effectiveFlow(key);
+    if (flow === void 0) {
+      throw new BridgeError("NO_FLOW", `No authorization flow for "${key}".`, 404);
     }
-    if (method !== void 0 && !flow.methods.some((candidate) => candidate.id === method)) {
-      throw new BridgeError("UNKNOWN_METHOD", `The authorization flow for "${key}" offers no method "${method}".`, 400);
-    }
-    const selected = method ?? flow.methods[0]?.id;
+    const selected = flow.methods.find((candidate) => candidate.id === "oauth");
     if (selected === void 0) {
-      throw new BridgeError("NO_METHOD", `The authorization flow for "${key}" offers no method.`, 400);
+      throw new BridgeError("NO_METHOD", `"${key}" has no OAuth method.`, 400);
+    }
+    if (method !== void 0 && method !== selected.id) {
+      throw new BridgeError("UNKNOWN_METHOD", `"${key}" has no method "${method}".`, 400);
     }
     if (this.busyKeys.has(key)) {
-      throw new BridgeError("ACCOUNT_BUSY", `An account operation for "${key}" is already running.`, 409);
+      throw new BridgeError("ACCOUNT_BUSY", `An account operation for "${key}" is running.`, 409);
     }
     if (this.attempts.get(key)?.active === true || flow.inFlight) {
-      throw new BridgeError("ALREADY_IN_FLIGHT", `An authorization attempt for "${key}" is already running.`, 409);
+      throw new BridgeError("ALREADY_IN_FLIGHT", `Authorization for "${key}" is already running.`, 409);
     }
     const attempt = {
       status: "running",
       active: true,
-      method: selected,
+      source: flow.source,
+      method: selected.id,
       updatedAt: Date.now(),
       controller: new AbortController()
     };
     this.attempts.set(key, attempt);
-    void this.runAttempt(key, attempt, selected);
+    void this.runAttempt(key, attempt, selected.id);
     return this.snapshot(key);
   }
   /**
@@ -229,11 +665,11 @@ var OAuthBridge = class {
     this.assertPiAiKey(key);
     const attempt = this.attempts.get(key);
     if (attempt === void 0 || !attempt.active) {
-      throw new BridgeError("NO_ACTIVE_ATTEMPT", `No authorization attempt is running for "${key}".`, 409);
+      throw new BridgeError("NO_ACTIVE_ATTEMPT", `No authorization is running for "${key}".`, 409);
     }
     const pending = attempt.pendingPrompt;
     if (pending === void 0 || pending.snapshot.id !== promptId) {
-      throw new BridgeError("PROMPT_MISMATCH", "The prompt is no longer pending for this authorization attempt.", 409);
+      throw new BridgeError("PROMPT_MISMATCH", "This prompt is no longer pending.", 409);
     }
     attempt.pendingPrompt = void 0;
     pending.detach();
@@ -241,8 +677,10 @@ var OAuthBridge = class {
     pending.resolve(value);
   }
   /**
-   * Withdraw the running attempt for `key`, if any. Idempotent: cancelling an
-   * idle key still forwards to `authorization.cancel()` as a no-op.
+   * Withdraw the running attempt for `key`, if any. Local attempts only abort
+   * their own controller; host attempts (and idle host-backed keys) forward to
+   * `authorization.cancel()`. This keeps cancelling the synthesized OpenAI
+   * SIWC flow from aborting a host API-key flow on the same key.
    * @param key - credential key to cancel.
    */
   cancel(key) {
@@ -252,9 +690,10 @@ var OAuthBridge = class {
       attempt.controller.abort();
       attempt.status = "cancelled";
       attempt.updatedAt = Date.now();
-      this.rejectPending(attempt, abortError("Authorization cancelled"));
+      this.rejectPending(attempt, abortError2("Authorization cancelled"));
     }
-    this.authorization.cancel(key);
+    const forwardToHost = attempt !== void 0 ? attempt.source === "host" : key !== OPENAI_FLOW_KEY || this.hostHasOAuth(key);
+    if (forwardToHost) this.authorization.cancel(key);
   }
   /**
    * Sign out of the currently active account: cancel any running attempt,
@@ -268,7 +707,8 @@ var OAuthBridge = class {
     await this.withKeyLock(key, async () => {
       this.cancel(key);
       await this.syncActiveToVault(key);
-      await this.credentials.deleteRecord(key);
+      const active = await this.credentials.readRecord(key);
+      if (active?.kind === "grant") await this.credentials.deleteRecord(key);
       const attempt = this.attempts.get(key);
       if (attempt !== void 0 && !attempt.active) this.attempts.delete(key);
     });
@@ -290,12 +730,12 @@ var OAuthBridge = class {
       const targetKey = vaultKeyFor(provider, slotId);
       const target = await this.credentials.readRecord(targetKey);
       if (target === void 0 || target.kind !== "grant") {
-        throw new BridgeError("NO_ACCOUNT", `No saved account "${slotId}" exists for "${key}".`, 404);
+        throw new BridgeError("NO_ACCOUNT", `No saved account "${slotId}" for "${key}".`, 404);
       }
       await this.syncActiveToVault(key);
       const latest = await this.credentials.readRecord(targetKey);
       if (latest === void 0 || latest.kind !== "grant") {
-        throw new BridgeError("NO_ACCOUNT", `No saved account "${slotId}" exists for "${key}".`, 404);
+        throw new BridgeError("NO_ACCOUNT", `No saved account "${slotId}" for "${key}".`, 404);
       }
       await this.credentials.modifyRecord(key, async () => latest);
     });
@@ -317,7 +757,7 @@ var OAuthBridge = class {
       const targetKey = vaultKeyFor(provider, slotId);
       const target = await this.credentials.readRecord(targetKey);
       if (target === void 0 || target.kind !== "grant") {
-        throw new BridgeError("NO_ACCOUNT", `No saved account "${slotId}" exists for "${key}".`, 404);
+        throw new BridgeError("NO_ACCOUNT", `No saved account "${slotId}" for "${key}".`, 404);
       }
       const active = await this.credentials.readRecord(key);
       const slots = await this.listVaultSlots(provider);
@@ -334,8 +774,8 @@ var OAuthBridge = class {
     for (const [key, attempt] of this.attempts) {
       if (attempt.active) {
         attempt.controller.abort();
-        this.authorization.cancel(key);
-        this.rejectPending(attempt, abortError("OAuth plugin disposed"));
+        if (attempt.source === "host") this.authorization.cancel(key);
+        this.rejectPending(attempt, abortError2("OAuth plugin disposed"));
         attempt.active = false;
         attempt.status = "cancelled";
         attempt.updatedAt = Date.now();
@@ -345,24 +785,24 @@ var OAuthBridge = class {
   }
   assertPiAiKey(key) {
     if (!isPiAiKey(key)) {
-      throw new BridgeError("BAD_KEY", `"${key}" is not a llm-pi-ai credential key.`, 400);
+      throw new BridgeError("BAD_KEY", `"${key}" is not a llm-pi-ai key.`, 400);
     }
   }
   assertSlotId(slotId) {
     if (!isValidSlotId(slotId)) {
-      throw new BridgeError("BAD_SLOT_ID", `"${slotId}" is not a valid account slot id.`, 400);
+      throw new BridgeError("BAD_SLOT_ID", `"${slotId}" is not a valid slot id.`, 400);
     }
   }
   /** Refuse switch/remove while any authorization attempt for `key` is running. */
   assertKeyIdle(key) {
     if (this.authorization.describe(key)?.inFlight === true || this.attempts.get(key)?.active === true) {
-      throw new BridgeError("AUTHORIZATION_IN_FLIGHT", `An authorization attempt for "${key}" is in progress.`, 409);
+      throw new BridgeError("AUTHORIZATION_IN_FLIGHT", `Authorization for "${key}" is running.`, 409);
     }
   }
   /** Per-key mutex rejecting overlapping switch/remove/logout operations. */
   withKeyLock(key, action) {
     if (this.busyKeys.has(key)) {
-      return Promise.reject(new BridgeError("ACCOUNT_BUSY", `Another account operation for "${key}" is already running.`, 409));
+      return Promise.reject(new BridgeError("ACCOUNT_BUSY", `Another account operation for "${key}" is running.`, 409));
     }
     this.busyKeys.add(key);
     let result;
@@ -459,12 +899,12 @@ var OAuthBridge = class {
       if (created !== void 0) return created;
     }
     for (let attempt = 0; attempt < 16; attempt += 1) {
-      const slotId = randomBytes(4).toString("hex");
+      const slotId = randomBytes2(4).toString("hex");
       if (used.has(slotId) || slotId === preferred) continue;
       const created = await tryCreate(slotId);
       if (created !== void 0) return created;
     }
-    throw new BridgeError("VAULT_SLOT_ID_EXHAUSTED", "Could not allocate a new account slot id.", 500);
+    throw new BridgeError("VAULT_SLOT_ID_EXHAUSTED", "Could not allocate a new account slot.", 500);
   }
   /**
    * Back up the active grant for `key` into its vault slot (matched by account
@@ -517,6 +957,16 @@ var OAuthBridge = class {
       delete attempt.error;
       if (attempt.controller.signal.aborted) {
         attempt.status = "cancelled";
+      } else if (attempt.source === "local") {
+        const outcome = await this.runLocalOpenAI(key, attempt, interaction);
+        if (attempt.controller.signal.aborted) {
+          attempt.status = "cancelled";
+        } else if (outcome === "authorized") {
+          attempt.status = "authorized";
+          await this.syncActiveToVault(key);
+        } else {
+          attempt.status = "cancelled";
+        }
       } else {
         const outcome = await this.authorization.begin({
           key,
@@ -537,22 +987,73 @@ var OAuthBridge = class {
         attempt.error = failureMessage(error);
       }
     } finally {
-      this.rejectPending(attempt, abortError("Authorization attempt finished"));
+      this.rejectPending(attempt, abortError2("Authorization attempt finished"));
       attempt.active = false;
       attempt.updatedAt = Date.now();
+    }
+  }
+  /**
+   * Run the local Sign in with ChatGPT flow and commit its grant to
+   * `llm-pi-ai/openai`. Cancellation state is rechecked before and after the
+   * write; a cancel that lands too late rolls the grant back when the record
+   * is still ours.
+   */
+  async runLocalOpenAI(key, attempt, interaction) {
+    const signal = attempt.controller.signal;
+    const result = await this.loginOpenAIChatGPT({
+      signal,
+      notify: (notice) => {
+        interaction.notify(notice);
+      },
+      prompt: (prompt) => interaction.prompt(prompt)
+    }, { credentials: this.credentials });
+    if (signal.aborted) return "cancelled";
+    const record = grantRecordFromLogin(result);
+    const committed = await this.commitLocalGrant(key, signal, record);
+    return committed ? "authorized" : "cancelled";
+  }
+  /** Write a local grant with pre/post cancellation checks and rollback. */
+  async commitLocalGrant(key, signal, record) {
+    if (signal.aborted) return false;
+    let previous;
+    let wrote = false;
+    await this.credentials.modifyRecord(key, async (current) => {
+      if (signal.aborted) return void 0;
+      previous = current;
+      wrote = true;
+      return record;
+    });
+    if (!wrote) return false;
+    if (signal.aborted) {
+      await this.rollbackLocalGrant(key, record, previous);
+      return false;
+    }
+    return true;
+  }
+  /** Best-effort rollback of a local grant written just as cancellation landed. */
+  async rollbackLocalGrant(key, written, previous) {
+    try {
+      const current = await this.credentials.readRecord(key);
+      if (!sameGrantPayload(current, written)) return;
+      if (previous === void 0) {
+        await this.credentials.deleteRecord(key);
+        return;
+      }
+      await this.credentials.modifyRecord(key, async (latest) => sameGrantPayload(latest, written) ? previous : void 0);
+    } catch {
     }
   }
   ask(attempt, prompt) {
     return new Promise((resolve, reject) => {
       if (!attempt.active || attempt.controller.signal.aborted) {
-        reject(abortError());
+        reject(abortError2());
         return;
       }
       if (prompt.signal?.aborted === true) {
-        reject(abortError());
+        reject(abortError2());
         return;
       }
-      this.rejectPending(attempt, abortError("Prompt superseded"));
+      this.rejectPending(attempt, abortError2("Prompt superseded"));
       const promptId = `p${++this.promptSeq}`;
       const kind = prompt.kind;
       const snapshot = { id: promptId, kind, message: prompt.message };
@@ -572,7 +1073,7 @@ var OAuthBridge = class {
         attempt.pendingPrompt = void 0;
         attempt.updatedAt = Date.now();
         detach();
-        reject(abortError());
+        reject(abortError2());
       };
       const pending = {
         snapshot,

@@ -21,47 +21,51 @@ type TextPair = readonly [zh: string, en: string]
 const TEXT = {
   sectionTitle: ['OAuth 登录', 'OAuth sign-in'],
   sectionDescription: [
-    '管理内置 llm-pi-ai 提供商的 OAuth 登录与已保存账号；登录后前往 Settings → Models 添加 openai-codex 提供商即可在对话中选用模型。',
-    'Manage OAuth sign-in and saved accounts for built-in llm-pi-ai providers. After signing in, add the openai-codex provider in Settings → Models to use its models in chats.',
+    '管理 llm-pi-ai OAuth 账号。登录后在 Settings → Models 添加对应提供商（openai / openai-codex）即可使用。',
+    'Manage llm-pi-ai OAuth accounts. After signing in, add the provider (openai or openai-codex) in Settings → Models to use it.',
   ],
-  loading: ['正在加载登录状态…', 'Loading sign-in status…'],
+  siwcGuide: [
+    '不设 apiKeyEnv；OAuth 登录将覆盖现有 API Key',
+    'No apiKeyEnv; OAuth sign-in overwrites the existing API key',
+  ],
+  loading: ['加载中…', 'Loading…'],
   loadFailed: ['加载失败', 'Failed to load'],
   retry: ['重试', 'Retry'],
-  noFlows: ['未发现可用的 llm-pi-ai 登录流。', 'No llm-pi-ai sign-in flows are available.'],
+  noFlows: ['没有可用的 llm-pi-ai 登录方式。', 'No llm-pi-ai sign-in methods available.'],
   emptyState: [
-    '还没有已添加的 OAuth 账号。点击下方「添加 OAuth 提供商」开始登录。',
-    'No OAuth accounts added yet. Use “Add OAuth provider” below to sign in.',
+    '还没有 OAuth 账号。',
+    'No OAuth accounts yet.',
   ],
   planType: ['订阅类型', 'Plan'],
   logout: ['退出', 'Sign out'],
   addAccount: ['添加账号', 'Add account'],
   addProvider: ['添加 OAuth 提供商', 'Add OAuth provider'],
-  chooseProvider: ['选择要登录的提供商', 'Choose a provider to sign in'],
+  chooseProvider: ['选择提供商', 'Choose a provider'],
   savedAccounts: ['已保存账号', 'Saved accounts'],
   currentAccount: ['当前使用', 'Current'],
   switchAccount: ['切换', 'Switch'],
   removeAccount: ['删除', 'Remove'],
   confirmRemove: ['确认删除', 'Confirm remove'],
   mutationBlocked: [
-    '授权或切换进行中，暂时禁止操作',
-    'Authorization or switching is in progress — account actions are temporarily disabled.',
+    '授权或切换进行中，暂不可操作',
+    'Unavailable while signing in or switching',
   ],
   cancel: ['取消', 'Cancel'],
   submit: ['提交', 'Submit'],
   running: ['登录中…', 'Signing in…'],
-  authorizedFeedback: ['登录成功，凭据已保存。', 'Signed in — credentials saved.'],
-  cancelledFeedback: ['已取消本次登录', 'Sign in cancelled.'],
-  waiting: ['等待授权完成…', 'Waiting for authorization…'],
+  authorizedFeedback: ['登录成功，凭据已保存。', 'Signed in; credentials saved.'],
+  cancelledFeedback: ['已取消登录', 'Sign-in cancelled'],
+  waiting: ['等待授权…', 'Waiting for authorization…'],
   authorizationLink: ['授权链接', 'Authorization link'],
   browserGuide: [
-    '本页面不会自动打开浏览器，请复制下方链接到浏览器完成授权；若未自动回调，请将跳转后的回调 URL 粘贴到下方输入框。',
-    'This page will not open a browser automatically. Copy the link below into your browser to complete authorization; if the callback does not complete automatically, paste the redirected callback URL into the input below.',
+    '复制下方链接到浏览器完成授权；本页不会自动打开浏览器。',
+    'Copy the link below into your browser to authorize; this page never opens one.',
   ],
   deviceCode: ['设备码', 'Device code'],
-  otherSessionInFlight: ['其他会话正在进行授权', 'Another session is authorizing.'],
+  otherSessionInFlight: ['其他会话正在登录', 'Another session is signing in.'],
   copy: ['复制', 'Copy'],
   copied: ['已复制', 'Copied'],
-  copyFailed: ['复制失败，请手动选择文本并复制。', 'Copy failed — select the text and copy it manually.'],
+  copyFailed: ['复制失败，请手动复制。', 'Copy failed; copy it manually.'],
   pasteLabel: ['粘贴回调 URL 或授权码', 'Paste the callback URL or authorization code'],
   chooseMethod: ['选择登录方式', 'Choose a sign-in method'],
   submitFailed: ['操作失败', 'Action failed'],
@@ -738,6 +742,10 @@ function FlowCard({ flow, onChanged }: FlowCardProps): React.ReactElement {
         </div>
       </div>
 
+      {flow.key === 'llm-pi-ai/openai' && (
+        <p className="dsh-oauth-guide">{tr('siwcGuide')}</p>
+      )}
+
       {showCredentialLine && (
         <AccountLine
           label={email ?? accountId ?? ''}
@@ -1074,6 +1082,9 @@ export function OAuthSection(): React.ReactElement {
                     >
                       <span className="dsh-oauth-picker-name">{flow.label}</span>
                       <span className="dsh-oauth-key">{flow.key}</span>
+                      {flow.key === 'llm-pi-ai/openai' && (
+                        <span className="dsh-oauth-option-description">{tr('siwcGuide')}</span>
+                      )}
                     </button>
                   )
                 })}

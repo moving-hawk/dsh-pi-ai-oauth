@@ -41,9 +41,9 @@ Host Plugin (src/host/ -> dist/host/index.js)
 ## 3. MVP 范围与非目标
 
 ### MVP 包含
-- 枚举 `ctx.authorization.list()` 中的 `llm-pi-ai/*` OAuth 流（默认聚焦并置顶 `llm-pi-ai/openai-codex`）。
-- 完整支持 `openai-codex` 的双登录模式（`browser` 回调 + `manual_code` 降级、`device_code` 设备码）。
-- 展示脱敏登录状态（已登录/未登录、`accountId`、过期时间）、支持取消进行中的登录及登出。
+- 枚举 `ctx.authorization.list()` 中的 `llm-pi-ai/*` OAuth 流；`llm-pi-ai/openai`（OpenAI (SIWC)）置顶，其次 `llm-pi-ai/openai-codex`（OpenAI Codex）。宿主未给 `openai` 提供 `oauth` 方法时合成仅含 `oauth` 的本地条目，宿主未来提供时自动让位。
+- 完整支持 `openai-codex` 的双登录模式（`browser` 回调 + `manual_code` 降级、`device_code` 设备码），以及 `openai`（SIWC）的浏览器回调 + 手动粘贴回调 URL 流程（不依赖外部包，对齐 pi-ai 的 PKCE/设备 ID/令牌校验）。
+- 展示脱敏登录状态（已登录/未登录、`accountId`、过期时间）、支持取消进行中的登录及登出；登录 OAuth 覆盖 `llm-pi-ai/openai` 会在 UI 提示覆盖现有 API Key，登出/删除只操作 `kind === 'grant'`，不误删 API Key。
 - 多账号凭据仓库：登录成功后按 `accountId` / `email` 去重保存到 `pi-ai-oauth/<provider>-<slotId>` 槽位，支持已保存账号列表、手动切换与删除；老用户已有活跃凭据自动收纳，切换/登录前回写最新 `GrantRecord` 防止 refresh token 轮换丢失。
 
 ### MVP 非目标（后续按需扩展）
@@ -63,7 +63,8 @@ dsh-pi-ai-oauth/
 ├── src/
 │   ├── shared/types.ts     # Host 与 Client 共享的脱敏 DTO 与 API 类型
 │   ├── host/
-│   │   ├── bridge.ts       # Attempt 状态机、ctx.authorization / ctx.credentials 封装与脱敏
+│   │   ├── bridge.ts       # Attempt 状态机、ctx.authorization / ctx.credentials 封装与脱敏、SIWC 条目合成
+│   │   ├── openai-chatgpt-oauth.ts # 本地 Sign in with ChatGPT OAuth（PKCE/回调/换票/设备 ID）
 │   │   └── index.ts        # Host 入口：inject + ctx.webServer 路由注册与清理
 │   └── client/
 │       ├── api.ts          # /api/pi-ai-oauth/* 同源 fetch 封装

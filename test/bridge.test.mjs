@@ -685,3 +685,386 @@ test('listFlows reports switching while an account mutation holds the key', asyn
   const after = (await bridge.listFlows()).find(flow => flow.key === flowKey)
   assert.equal(after.switching, false)
 })
+
+const openaiKey = 'llm-pi-ai/openai'
+
+function addOpenAIApiKeyFlow(authorization, methods = [{ id: 'api-key', label: 'OpenAI API key' }]) {
+  authorization.flows.unshift({ key: openaiKey, label: 'OpenAI', methods })
+}
+
+function siwcResult(overrides = {}) {
+  const { access = 'SIWC_ACCESS', refresh = 'SIWC_REFRESH', clientId = 'CLIENT_1', metadata = {} } = overrides
+  return {
+    grant: {
+      type: 'oauth',
+      access,
+      refresh,
+      expires: 2100000000000,
+      clientId,
+      scopes: ['openid', 'profile', 'email', 'offline_access', 'resource.invoke', 'chatgpt.tokens.use.direct'],
+    },
+    metadata,
+  }
+}
+
+function localLogin(result, { onNotify, onPrompt } = {}) {
+  const calls = []
+  const fn = async (interaction, options) => {
+    calls.push({ interaction, options })
+    interaction.notify({ message: 'Complete sign-in in your browser.', url: 'https://auth.openai.com/api/accounts/authorize?x=1' })
+    if (onPrompt !== undefined) await onPrompt(interaction)
+    if (onNotify !== undefined) onNotify(interaction)
+    return typeof result === 'function' ? result(interaction, options) : result
+  }
+  fn.calls = calls
+  return fn
+}
+
+test('listFlows synthesizes OpenAI (SIWC) first, openai-codex second, and defers to a host oauth method', async () => {
+  const { authorization, bridge } = setup()
+  addOpenAIApiKeyFlow(authorization)
+  let flows = await bridge.listFlows()
+  assert.deepEqual(flows.map(flow => flow.key), [openaiKey, flowKey, otherKey])
+  assert.equal(flows[0].label, 'OpenAI (SIWC)')
+  assert.deepEqual(flows[0].methods, [{ id: 'oauth', label: 'Sign in with ChatGPT' }])
+  assert.equal(flows[1].label, 'OpenAI Codex')
+  assert.equal(flows[2].key, otherKey)
+
+  // Once the host itself offers oauth for openai, its entry wins.
+  authorization.flows[0] = {
+    key: openaiKey,
+    label: 'Host OpenAI OAuth',
+    methods: [{ id: 'api-key', label: 'API key' }, { id: 'oauth', label: 'Host OAuth' }],
+  }
+  flows = await bridge.listFlows()
+  assert.equal(flows[0].label, 'Host OpenAI OAuth')
+  assert.deepEqual(flows[0].methods, [
+    { id: 'api-key', label: 'API key' },
+    { id: 'oauth', label: 'Host OAuth' },
+  ])
+  bridge.dispose()
+})
+
+test('host openai oauth is preferred and begin selects oauth explicitly instead of the first method', async () => {
+  const { authorization, credentials, bridge } = setup()
+  addOpenAIApiKeyFlow(authorization, [{ id: 'api-key', label: 'API key' }, { id: 'oauth', label: 'Host OAuth' }])
+  let localCalls = 0
+  let selectedMethod
+  authorization.behavior = async ({ method }) => {
+    selectedMethod = method
+    return { status: 'authorized' }
+  }
+  const hostBridge = new OAuthBridge({
+    authorization,
+    credentials,
+    loginOpenAIChatGPT: async () => {
+      localCalls += 1
+      return siwcResult()
+    },
+  })
+  const started = hostBridge.begin(openaiKey)
+  assert.equal(started.method, 'oauth')
+  await settle()
+  assert.equal(selectedMethod, 'oauth')
+  assert.equal(localCalls, 0)
+  assert.throws(() => hostBridge.begin(openaiKey, 'api-key'), error => (
+    error instanceof BridgeError && error.status === 400 && error.code === 'UNKNOWN_METHOD'
+  ))
+  hostBridge.dispose()
+  bridge.dispose()
+})
+
+test('local OpenAI SIWC login emits auth_url/secret prompt/progress, overwrites API key, and backs up to vault', async () => {
+  const { authorization, credentials } = setup()
+  addOpenAIApiKeyFlow(authorization)
+  credentials.records.set(openaiKey, { kind: 'api-key', key: 'sk-user-api-key' })
+  const login = localLogin(
+    siwcResult({
+      metadata: { accountId: 'acct_siwc', sub: 'sub_siwc', email: 'siwc@example.com', planType: 'plus' },
+    }),
+    {
+      async onPrompt(interaction) {
+        await interaction.prompt({
+          kind: 'secret',
+          message: 'Complete login in your browser, or paste the final redirect URL here:',
+          placeholder: 'http://127.0.0.1:1455/auth/callback',
+          signal: interaction.signal,
+        })
+        interaction.notify({ message: 'Exchanging authorization code for tokens...' })
+      },
+    },
+  )
+  const bridge = new OAuthBridge({ authorization, credentials, loginOpenAIChatGPT: login })
+  const started = bridge.begin(openaiKey)
+  assert.equal(started.status, 'running')
+  assert.equal(started.method, 'oauth')
+  await settle()
+
+  let flow = (await bridge.listFlows())[0]
+  assert.equal(flow.key, openaiKey)
+  assert.equal(flow.label, 'OpenAI (SIWC)')
+  assert.equal(flow.attempt.status, 'running')
+  assert.equal(flow.attempt.notice.url.startsWith('https://auth.openai.com/'), true)
+  assert.equal(flow.attempt.pendingPrompt.kind, 'secret')
+  assert.equal(flow.attempt.pendingPrompt.placeholder, 'http://127.0.0.1:1455/auth/callback')
+  assert.equal(login.calls[0].options.credentials, credentials)
+
+  bridge.answerPrompt(openaiKey, flow.attempt.pendingPrompt.id, 'http://127.0.0.1:1455/auth/callback?code=x')
+  await settle()
+  flow = (await bridge.listFlows())[0]
+  assert.equal(flow.attempt.status, 'authorized')
+  assert.equal(flow.attempt.notice.message, 'Exchanging authorization code for tokens...')
+
+  const active = credentials.records.get(openaiKey)
+  assert.equal(active.kind, 'grant')
+  assert.equal(active.payload.access, 'SIWC_ACCESS')
+  assert.equal(active.payload.refresh, 'SIWC_REFRESH')
+  assert.equal(active.payload.clientId, 'CLIENT_1')
+  assert.equal(active.payload.accountId, 'acct_siwc')
+  assert.equal(active.payload.email, 'siwc@example.com')
+  assert.equal(active.payload.planType, 'plus')
+  assert.deepEqual(flow.credentialStatus, {
+    configured: true,
+    accountId: 'acct_siwc',
+    expiresAt: 2100000000000,
+    email: 'siwc@example.com',
+    planType: 'plus',
+  })
+  const vaultKeys = [...credentials.records.keys()].filter(key => /^pi-ai-oauth\/openai-[0-9a-f]{8}$/.test(key))
+  assert.equal(vaultKeys.length, 1)
+  assert.match(vaultKeys[0], /^pi-ai-oauth\/openai-[0-9a-f]{8}$/)
+  assert.deepEqual(credentials.records.get(vaultKeys[0]), active)
+  assert.equal(flow.accounts.length, 1)
+  assert.equal(flow.accounts[0].email, 'siwc@example.com')
+  assert.equal(flow.accounts[0].active, true)
+  const serialized = JSON.stringify(flow)
+  for (const secret of ['SIWC_ACCESS', 'SIWC_REFRESH', 'sk-user-api-key', 'sub_siwc']) {
+    assert.equal(serialized.includes(secret), false)
+  }
+  bridge.dispose()
+})
+
+test('cancelling a local OpenAI SIWC attempt does not call host cancel or overwrite credentials', async () => {
+  const { authorization, credentials } = setup()
+  addOpenAIApiKeyFlow(authorization)
+  credentials.records.set(openaiKey, { kind: 'api-key', key: 'sk-keep' })
+  const login = async (interaction) => {
+    interaction.notify({ message: 'Open this URL', url: 'https://auth.openai.com/api/accounts/authorize?x=1' })
+    await interaction.prompt({ kind: 'secret', message: 'Paste callback URL', signal: interaction.signal })
+    return siwcResult()
+  }
+  const bridge = new OAuthBridge({ authorization, credentials, loginOpenAIChatGPT: login })
+  bridge.begin(openaiKey)
+  await settle()
+  assert.equal(bridge.attempts.get(openaiKey).source, 'local')
+  const pending = (await bridge.listFlows())[0].attempt.pendingPrompt
+  assert.equal(pending.kind, 'secret')
+
+  bridge.cancel(openaiKey)
+  const flow = (await bridge.listFlows())[0]
+  assert.equal(flow.attempt.status, 'cancelled')
+  assert.equal(flow.attempt.pendingPrompt, undefined)
+  assert.equal(authorization.cancelled.includes(openaiKey), false)
+  await settle()
+  assert.deepEqual(credentials.records.get(openaiKey), { kind: 'api-key', key: 'sk-keep' })
+  bridge.dispose()
+})
+
+test('cancelling idle synthesized openai does not forward to the host API-key flow', async () => {
+  const { authorization, credentials, bridge } = setup()
+  addOpenAIApiKeyFlow(authorization)
+  bridge.cancel(openaiKey)
+  assert.equal(authorization.cancelled.includes(openaiKey), false)
+  // Host-backed keys keep the old idempotent forwarding behavior.
+  bridge.cancel(otherKey)
+  assert.equal(authorization.cancelled.includes(otherKey), true)
+  // dispose also skips host cancel for local attempts.
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const localBridge = new OAuthBridge({
+    authorization,
+    credentials,
+    loginOpenAIChatGPT: async () => {
+      await gate
+      return siwcResult()
+    },
+  })
+  localBridge.begin(openaiKey)
+  await settle()
+  localBridge.dispose()
+  release()
+  await settle()
+  assert.equal(authorization.cancelled.includes(openaiKey), false)
+  bridge.dispose()
+})
+
+test('cancellation racing the local grant write rolls back the credential record', async () => {
+  const { authorization, credentials } = setup()
+  addOpenAIApiKeyFlow(authorization)
+  credentials.records.set(openaiKey, { kind: 'api-key', key: 'sk-original' })
+  let bridge
+  const originalModify = credentials.modifyRecord.bind(credentials)
+  let cancelAfterWrite = true
+  credentials.modifyRecord = async (key, mutate) => {
+    const written = await originalModify(key, mutate)
+    if (cancelAfterWrite && key === openaiKey && written?.kind === 'grant') {
+      cancelAfterWrite = false
+      bridge.cancel(openaiKey)
+    }
+    return written
+  }
+  bridge = new OAuthBridge({
+    authorization,
+    credentials,
+    loginOpenAIChatGPT: async () => siwcResult(),
+  })
+  bridge.begin(openaiKey)
+  await settle()
+  const flow = (await bridge.listFlows())[0]
+  assert.equal(flow.attempt.status, 'cancelled')
+  assert.deepEqual(credentials.records.get(openaiKey), { kind: 'api-key', key: 'sk-original' })
+  assert.equal([...credentials.records.keys()].some(key => /^pi-ai-oauth\/openai-[0-9a-f]{8}$/.test(key)), false)
+  assert.equal(authorization.cancelled.includes(openaiKey), false)
+  bridge.dispose()
+})
+
+test('logout never deletes a non-grant API key record', async () => {
+  const { authorization, credentials, bridge } = setup()
+  addOpenAIApiKeyFlow(authorization)
+  credentials.records.set(openaiKey, { kind: 'api-key', key: 'sk-user' })
+  await bridge.logout(openaiKey)
+  assert.deepEqual(credentials.records.get(openaiKey), { kind: 'api-key', key: 'sk-user' })
+  assert.equal(credentials.deletes.includes(openaiKey), false)
+  assert.equal(authorization.cancelled.includes(openaiKey), false)
+
+  // Removing a saved vault slot while the API key is active leaves the API key alone.
+  const slot = 'a1b2c3d4'
+  const vaultKey = `pi-ai-oauth/openai-${slot}`
+  credentials.records.set(vaultKey, grantRecord({ accountId: 'acct_saved', refresh: 'R_SAVED' }))
+  await bridge.removeAccount(openaiKey, slot)
+  assert.equal(credentials.records.has(vaultKey), false)
+  assert.deepEqual(credentials.records.get(openaiKey), { kind: 'api-key', key: 'sk-user' })
+  bridge.dispose()
+})
+
+test('OpenAI SIWC multi-account vault slots stay distinct using accountId/email/sub/clientId', async () => {
+  const { authorization, credentials } = setup()
+  addOpenAIApiKeyFlow(authorization)
+  const results = [
+    siwcResult({
+      access: 'ACCESS_A', refresh: 'REFRESH_A', clientId: 'client-a',
+      metadata: { accountId: 'acct_a', email: 'a@example.com' },
+    }),
+    siwcResult({
+      access: 'ACCESS_B', refresh: 'REFRESH_B', clientId: 'client-b',
+      metadata: { email: 'b@example.com' },
+    }),
+    siwcResult({
+      access: 'ACCESS_C', refresh: 'REFRESH_C', clientId: 'client-c',
+      metadata: {},
+    }),
+  ]
+  let index = 0
+  const bridge = new OAuthBridge({
+    authorization,
+    credentials,
+    loginOpenAIChatGPT: async () => results[index++],
+  })
+  for (let step = 0; step < results.length; step += 1) {
+    bridge.begin(openaiKey)
+    await settle()
+    const flow = (await bridge.listFlows())[0]
+    assert.equal(flow.attempt.status, 'authorized')
+  }
+  const flow = (await bridge.listFlows())[0]
+  assert.equal(flow.accounts.length, 3)
+  const slots = new Set(flow.accounts.map(account => account.slotId))
+  assert.equal(slots.size, 3)
+  assert.ok(flow.accounts.some(account => account.email === 'a@example.com'))
+  assert.ok(flow.accounts.some(account => account.email === 'b@example.com'))
+  assert.ok(flow.accounts.some(account => account.accountId === 'client-c'))
+  assert.equal(flow.accounts.find(account => account.email === 'a@example.com').active, false)
+  assert.equal(flow.accounts.find(account => account.accountId === 'client-c').active, true)
+  // Anonymous account (no id/email/sub) fell back to its issued client id.
+  assert.equal(credentials.records.get(openaiKey).payload.accountId, 'client-c')
+  const vaultKeys = [...credentials.records.keys()].filter(key => /^pi-ai-oauth\/openai-[0-9a-f]{8}$/.test(key))
+  assert.equal(vaultKeys.length, 3)
+  const serialized = JSON.stringify(flow)
+  for (const secret of ['ACCESS_A', 'REFRESH_A', 'ACCESS_B', 'REFRESH_B', 'ACCESS_C', 'REFRESH_C']) {
+    assert.equal(serialized.includes(secret), false)
+  }
+  bridge.dispose()
+})
+
+test('same-email SIWC accounts with different accountIds keep distinct vault slots', async () => {
+  const { authorization, credentials } = setup()
+  addOpenAIApiKeyFlow(authorization)
+  const results = [
+    siwcResult({
+      access: 'ACCESS_A', refresh: 'REFRESH_A', clientId: 'client-a',
+      metadata: { accountId: 'acct_a', email: 'shared@example.com' },
+    }),
+    siwcResult({
+      access: 'ACCESS_B', refresh: 'REFRESH_B', clientId: 'client-b',
+      metadata: { accountId: 'acct_b', email: 'shared@example.com' },
+    }),
+  ]
+  let index = 0
+  const bridge = new OAuthBridge({
+    authorization,
+    credentials,
+    loginOpenAIChatGPT: async () => results[index++],
+  })
+  for (let step = 0; step < results.length; step += 1) {
+    bridge.begin(openaiKey)
+    await settle()
+    const flow = (await bridge.listFlows())[0]
+    assert.equal(flow.attempt.status, 'authorized')
+  }
+  const flow = (await bridge.listFlows())[0]
+  assert.equal(flow.accounts.length, 2)
+  assert.equal(new Set(flow.accounts.map(account => account.slotId)).size, 2)
+  assert.deepEqual(flow.accounts.map(account => account.accountId).sort(), ['acct_a', 'acct_b'])
+  assert.equal(flow.accounts.find(account => account.accountId === 'acct_b').active, true)
+  assert.equal(flow.accounts.find(account => account.accountId === 'acct_a').active, false)
+  const vaultKeys = [...credentials.records.keys()].filter(key => /^pi-ai-oauth\/openai-[0-9a-f]{8}$/.test(key))
+  assert.equal(vaultKeys.length, 2)
+  const vaultRecords = vaultKeys.map(key => credentials.records.get(key))
+  assert.equal(vaultRecords.find(record => record.payload.accountId === 'acct_a').payload.refresh, 'REFRESH_A')
+  assert.equal(vaultRecords.find(record => record.payload.accountId === 'acct_b').payload.refresh, 'REFRESH_B')
+  assert.equal(credentials.records.get(openaiKey).payload.accountId, 'acct_b')
+  bridge.dispose()
+})
+
+test('an active API key record never reports configured OAuth status', async () => {
+  const { authorization, credentials } = setup()
+  addOpenAIApiKeyFlow(authorization)
+  credentials.records.set(openaiKey, { kind: 'api-key', key: 'sk-only-api-key' })
+  const bridge = new OAuthBridge({ authorization, credentials })
+  const flow = (await bridge.listFlows())[0]
+  assert.equal(flow.key, openaiKey)
+  assert.deepEqual(flow.credentialStatus, { configured: false })
+  assert.deepEqual(flow.accounts, [])
+  assert.equal(JSON.stringify(flow).includes('sk-only-api-key'), false)
+  bridge.dispose()
+})
+
+test('local OpenAI SIWC failures surface as error snapshots and leave the API key intact', async () => {
+  const { authorization, credentials } = setup()
+  addOpenAIApiKeyFlow(authorization)
+  credentials.records.set(openaiKey, { kind: 'api-key', key: 'sk-safe' })
+  const bridge = new OAuthBridge({
+    authorization,
+    credentials,
+    loginOpenAIChatGPT: async () => {
+      throw new Error('Port 1455 is in use')
+    },
+  })
+  bridge.begin(openaiKey)
+  await settle()
+  const flow = (await bridge.listFlows())[0]
+  assert.equal(flow.attempt.status, 'error')
+  assert.equal(flow.attempt.error, 'Port 1455 is in use')
+  assert.deepEqual(credentials.records.get(openaiKey), { kind: 'api-key', key: 'sk-safe' })
+  bridge.dispose()
+})
