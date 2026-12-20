@@ -57,7 +57,7 @@ idle ──(POST /begin)──▶ running
 ## 4. 多账号 Vault 与切换规则
 
 - **Vault 键名格式**：严格遵循 `dsh-credentials` 的两段式正则 `/^[a-z][a-z0-9-]*$/`（不允许三段路径、大写、下划线或点），格式为 `pi-ai-oauth/<provider>-<slotId>`（例如 `pi-ai-oauth/openai-codex-a1b2c3d4`，其中 `slotId` 为 8 位小写十六进制）。
-- **防 Token 轮换丢失**：切换账号或发起新登录前，必须先将活跃槽位 `llm-pi-ai/<provider>` 当前最新的 `GrantRecord` 回写到其对应的 Vault 槽位（按 `accountId` 优先、其次 `email` 匹配），避免丢失 DSH 自动刷新轮换出的新 `refresh_token`。
+- **防 Token 轮换丢失**：切换账号或发起新登录前，必须先将活跃槽位 `llm-pi-ai/<provider>` 当前最新的 `GrantRecord` 回写到其对应的 Vault 槽位（按 `accountId` 优先、其次 `email`、再其次 `clientId` 匹配，后两者的匹配不得跨过双方均存在且不同的 `accountId`），避免丢失 DSH 自动刷新轮换出的新 `refresh_token`。宿主 `pi-ai` 刷新 token 回写 `llm-pi-ai/openai` 时只保留标准 grant 字段、会丢弃 `email` / `accountId` / `planType`；同步回写匹配到原槽位时，若新活跃记录缺失这些元数据，必须保留原槽位已有的对应值，同时用新的 `access` / `refresh` / `expires` / `scopes` / `clientId` 更新槽位，避免刷新后分裂出显示 8 位 hex `slotId` 的匿名槽。
 - **去重与平滑迁移**：登录成功后按 `accountId` / `email` 匹配已有 Vault 槽位覆写更新，不产生重复条目；`listFlows()` 发现活跃槽位已有凭据但 Vault 中无对应记录时，自动将其收纳为一个 Vault 槽位。`openai` 的槽位身份优先级为 `accountId` → `email` → `sub`，三者皆缺失时用回调签发的 `clientId` 兜底，避免多个匿名账号合并到同一槽位。稳定设备 UUID 保存在 `pi-ai-oauth/openai-device-id`（不属于 `<provider>-<slotId>` 槽位，不参与账号列表）。
 - **硬禁止切换场景**：当 `ctx.authorization.describe(key)?.inFlight === true`、本插件同一 key 的本地登录正在运行，或同 key 正在执行切换/删除/登出时，拒绝切换/删除并返回 `409`。
 - **OAuth 覆盖现有 API Key**：登录成功按 pi-ai 期望的 `grant` 记录直接覆盖 `llm-pi-ai/openai`，因此会在 UI 提示该操作覆盖同 provider 已有 API Key；退出/删除 OAuth 槽位只操作 `kind === 'grant'`，不会误删 API Key。

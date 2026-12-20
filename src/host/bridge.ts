@@ -329,37 +329,111 @@ interface VaultSlot {
   key: string
   record: CredentialRecordLike
   status: CredentialStatus
+  identity: CredentialIdentity
 }
 
 /**
- * Match a credential against saved slots: account id first, then email, and
- * finally an identity-less slot when the credential carries neither. An email
- * fallback never crosses two different account ids, so two accounts sharing an
- * email cannot overwrite each other's slot. The identity-less fallback keeps
- * providers whose grants expose no account id/email from creating a new slot
- * on every refresh or poll.
+ * Fields used to match a grant against saved vault slots. `clientId` comes
+ * from the grant payload itself; `accountId` / `email` also resolve from the
+ * access-token JWT claims when the stored payload no longer carries them.
  */
-function findMatchingSlot(status: CredentialStatus, slots: readonly VaultSlot[]): VaultSlot | undefined {
-  if (status.accountId !== undefined) {
-    const match = slots.find(slot => slot.status.accountId === status.accountId)
+interface CredentialIdentity {
+  accountId?: string
+  email?: string
+  clientId?: string
+}
+
+/** Resolve the slot-matching identity of a stored grant record. */
+function credentialIdentityOf(record: CredentialRecordLike | undefined): CredentialIdentity {
+  const identity: CredentialIdentity = {}
+  if (record === undefined || record.kind !== 'grant') return identity
+  const status = sanitizeCredential(record)
+  if (status.accountId !== undefined) identity.accountId = status.accountId
+  if (status.email !== undefined) identity.email = status.email
+  if (isPlainRecord(record.payload)) {
+    const clientId = record.payload.clientId
+    if (typeof clientId === 'string' && clientId !== '') identity.clientId = clientId
+  }
+  return identity
+}
+
+/** Two identities conflict when both name an account id and the ids differ. */
+function hasConflictingAccountId(a: CredentialIdentity, b: CredentialIdentity): boolean {
+  return a.accountId !== undefined && b.accountId !== undefined && a.accountId !== b.accountId
+}
+
+/** Two identities conflict when both name an email and the addresses differ. */
+function hasConflictingEmail(a: CredentialIdentity, b: CredentialIdentity): boolean {
+  return a.email !== undefined && b.email !== undefined && a.email !== b.email
+}
+
+/** Two identities conflict when both name an OAuth client id and the ids differ. */
+function hasConflictingClientId(a: CredentialIdentity, b: CredentialIdentity): boolean {
+  return a.clientId !== undefined && b.clientId !== undefined && a.clientId !== b.clientId
+}
+
+/**
+ * Match a credential against saved slots: account id first, then email, then
+ * client id, and finally an identity-less slot when the credential carries no
+ * account id/email. Email and client-id fallbacks never cross two different
+ * account ids, so two accounts sharing an email (or OAuth client) cannot
+ * overwrite each other's slot. Client-id matching keeps a refreshed grant
+ * whose payload lost its email/account metadata on the original slot instead
+ * of splitting off an anonymous slot. The identity-less fallback keeps
+ * providers whose grants expose no identity from creating a new slot on every
+ * refresh or poll.
+ */
+function findMatchingSlot(identity: CredentialIdentity, slots: readonly VaultSlot[]): VaultSlot | undefined {
+  if (identity.accountId !== undefined) {
+    const match = slots.find(slot => slot.identity.accountId === identity.accountId)
     if (match !== undefined) return match
   }
-  if (status.email !== undefined) {
+  if (identity.email !== undefined) {
     const match = slots.find(slot => (
-      slot.status.email === status.email
-      && !(
-        status.accountId !== undefined
-        && slot.status.accountId !== undefined
-        && slot.status.accountId !== status.accountId
-      )
+      slot.identity.email === identity.email
+      && !hasConflictingAccountId(identity, slot.identity)
     ))
     if (match !== undefined) return match
   }
-  if (status.accountId === undefined && status.email === undefined) {
-    const match = slots.find(slot => slot.status.accountId === undefined && slot.status.email === undefined)
+  if (identity.clientId !== undefined) {
+    const matches = slots.filter(slot => (
+      slot.identity.clientId === identity.clientId
+      && !hasConflictingAccountId(identity, slot.identity)
+      && !hasConflictingEmail(identity, slot.identity)
+    ))
+    // Only a unique candidate is safe: two accounts sharing an OAuth client
+    // must never resolve to the same slot when the grant lost its identity.
+    if (matches.length === 1) return matches[0]
+  }
+  if (identity.accountId === undefined && identity.email === undefined) {
+    const match = slots.find(slot => (
+      slot.identity.accountId === undefined
+      && slot.identity.email === undefined
+      && !hasConflictingClientId(identity, slot.identity)
+    ))
     if (match !== undefined) return match
   }
   return undefined
+}
+
+/**
+ * Fold a freshly synced active grant onto its matched vault slot. Token and
+ * grant fields always come from the active record; display/identity metadata
+ * (`accountId`, `email`, `planType`) falls back to the slot's stored value
+ * when a host refresh rewrote the active grant without it.
+ */
+function mergeGrantRecord(active: CredentialRecordLike, slot: CredentialRecordLike): CredentialRecordLike {
+  if (!isPlainRecord(active.payload)) return active
+  const payload: Record<string, unknown> = { ...active.payload }
+  if (isPlainRecord(slot.payload)) {
+    for (const field of ['accountId', 'email', 'planType'] as const) {
+      const current = payload[field]
+      if (typeof current === 'string' && current !== '') continue
+      const previous = slot.payload[field]
+      if (typeof previous === 'string' && previous !== '') payload[field] = previous
+    }
+  }
+  return { ...active, payload }
 }
 
 /** A stable identity string for hashing new slot ids; never returned to the UI. */
@@ -689,10 +763,16 @@ export class OAuthBridge {
       const active = await this.credentials.readRecord(key)
       const slots = await this.listVaultSlots(provider)
       if (!slots.some(slot => slot.slotId === slotId)) {
-        slots.push({ slotId, key: targetKey, record: target, status: sanitizeCredential(target) })
+        slots.push({
+          slotId,
+          key: targetKey,
+          record: target,
+          status: sanitizeCredential(target),
+          identity: credentialIdentityOf(target),
+        })
       }
       const activeSlotId = active !== undefined && active.kind === 'grant'
-        ? findMatchingSlot(sanitizeCredential(active), slots)?.slotId
+        ? findMatchingSlot(credentialIdentityOf(active), slots)?.slotId
         : undefined
       await this.credentials.deleteRecord(targetKey)
       if (activeSlotId === slotId) await this.credentials.deleteRecord(key)
@@ -769,7 +849,7 @@ export class OAuthBridge {
     }
     let activeSlotId: string | undefined
     if (activeRecord !== undefined && activeRecord.kind === 'grant') {
-      const match = findMatchingSlot(credentialStatus, slots)
+      const match = findMatchingSlot(credentialIdentityOf(activeRecord), slots)
       if (match !== undefined) {
         activeSlotId = match.slotId
       } else if (!this.busyKeys.has(key)) {
@@ -806,7 +886,13 @@ export class OAuthBridge {
         continue
       }
       if (record === undefined || record.kind !== 'grant') continue
-      slots.push({ slotId, key: entry.key, record, status: sanitizeCredential(record) })
+      slots.push({
+        slotId,
+        key: entry.key,
+        record,
+        status: sanitizeCredential(record),
+        identity: credentialIdentityOf(record),
+      })
     }
     return slots
   }
@@ -834,7 +920,13 @@ export class OAuthBridge {
       })
       if (!wrote) return undefined
       const result = stored ?? record
-      return { slotId, key, record: result, status: sanitizeCredential(result) }
+      return {
+        slotId,
+        key,
+        record: result,
+        status: sanitizeCredential(result),
+        identity: credentialIdentityOf(result),
+      }
     }
     const preferred = slotIdFor(identity)
     if (!used.has(preferred)) {
@@ -871,9 +963,14 @@ export class OAuthBridge {
     const active = await this.credentials.readRecord(key)
     if (active === undefined || active.kind !== 'grant') return
     const slots = await this.listVaultSlots(provider)
-    const match = findMatchingSlot(sanitizeCredential(active), slots)
+    const match = findMatchingSlot(credentialIdentityOf(active), slots)
     if (match !== undefined) {
-      await this.credentials.modifyRecord(match.key, async () => active)
+      await this.credentials.modifyRecord(match.key, async (current) => {
+        // The slot was deleted or replaced by a non-grant record after it was
+        // matched; never resurrect or overwrite it from the stale snapshot.
+        if (current === undefined || current.kind !== 'grant') return undefined
+        return mergeGrantRecord(active, current)
+      })
       return
     }
     await this.createVaultSlot(provider, active, new Set(slots.map(slot => slot.slotId)))

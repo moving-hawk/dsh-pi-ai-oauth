@@ -466,20 +466,58 @@ function sanitizeCredential(record) {
   }
   return status;
 }
-function findMatchingSlot(status, slots) {
-  if (status.accountId !== void 0) {
-    const match = slots.find((slot) => slot.status.accountId === status.accountId);
+function credentialIdentityOf(record) {
+  const identity = {};
+  if (record === void 0 || record.kind !== "grant") return identity;
+  const status = sanitizeCredential(record);
+  if (status.accountId !== void 0) identity.accountId = status.accountId;
+  if (status.email !== void 0) identity.email = status.email;
+  if (isPlainRecord2(record.payload)) {
+    const clientId = record.payload.clientId;
+    if (typeof clientId === "string" && clientId !== "") identity.clientId = clientId;
+  }
+  return identity;
+}
+function hasConflictingAccountId(a, b) {
+  return a.accountId !== void 0 && b.accountId !== void 0 && a.accountId !== b.accountId;
+}
+function hasConflictingEmail(a, b) {
+  return a.email !== void 0 && b.email !== void 0 && a.email !== b.email;
+}
+function hasConflictingClientId(a, b) {
+  return a.clientId !== void 0 && b.clientId !== void 0 && a.clientId !== b.clientId;
+}
+function findMatchingSlot(identity, slots) {
+  if (identity.accountId !== void 0) {
+    const match = slots.find((slot) => slot.identity.accountId === identity.accountId);
     if (match !== void 0) return match;
   }
-  if (status.email !== void 0) {
-    const match = slots.find((slot) => slot.status.email === status.email && !(status.accountId !== void 0 && slot.status.accountId !== void 0 && slot.status.accountId !== status.accountId));
+  if (identity.email !== void 0) {
+    const match = slots.find((slot) => slot.identity.email === identity.email && !hasConflictingAccountId(identity, slot.identity));
     if (match !== void 0) return match;
   }
-  if (status.accountId === void 0 && status.email === void 0) {
-    const match = slots.find((slot) => slot.status.accountId === void 0 && slot.status.email === void 0);
+  if (identity.clientId !== void 0) {
+    const matches = slots.filter((slot) => slot.identity.clientId === identity.clientId && !hasConflictingAccountId(identity, slot.identity) && !hasConflictingEmail(identity, slot.identity));
+    if (matches.length === 1) return matches[0];
+  }
+  if (identity.accountId === void 0 && identity.email === void 0) {
+    const match = slots.find((slot) => slot.identity.accountId === void 0 && slot.identity.email === void 0 && !hasConflictingClientId(identity, slot.identity));
     if (match !== void 0) return match;
   }
   return void 0;
+}
+function mergeGrantRecord(active, slot) {
+  if (!isPlainRecord2(active.payload)) return active;
+  const payload = { ...active.payload };
+  if (isPlainRecord2(slot.payload)) {
+    for (const field of ["accountId", "email", "planType"]) {
+      const current = payload[field];
+      if (typeof current === "string" && current !== "") continue;
+      const previous = slot.payload[field];
+      if (typeof previous === "string" && previous !== "") payload[field] = previous;
+    }
+  }
+  return { ...active, payload };
 }
 function identityKey(record) {
   const status = sanitizeCredential(record);
@@ -762,9 +800,15 @@ var OAuthBridge = class {
       const active = await this.credentials.readRecord(key);
       const slots = await this.listVaultSlots(provider);
       if (!slots.some((slot) => slot.slotId === slotId)) {
-        slots.push({ slotId, key: targetKey, record: target, status: sanitizeCredential(target) });
+        slots.push({
+          slotId,
+          key: targetKey,
+          record: target,
+          status: sanitizeCredential(target),
+          identity: credentialIdentityOf(target)
+        });
       }
-      const activeSlotId = active !== void 0 && active.kind === "grant" ? findMatchingSlot(sanitizeCredential(active), slots)?.slotId : void 0;
+      const activeSlotId = active !== void 0 && active.kind === "grant" ? findMatchingSlot(credentialIdentityOf(active), slots)?.slotId : void 0;
       await this.credentials.deleteRecord(targetKey);
       if (activeSlotId === slotId) await this.credentials.deleteRecord(key);
     });
@@ -836,7 +880,7 @@ var OAuthBridge = class {
     }
     let activeSlotId;
     if (activeRecord !== void 0 && activeRecord.kind === "grant") {
-      const match = findMatchingSlot(credentialStatus, slots);
+      const match = findMatchingSlot(credentialIdentityOf(activeRecord), slots);
       if (match !== void 0) {
         activeSlotId = match.slotId;
       } else if (!this.busyKeys.has(key)) {
@@ -868,7 +912,13 @@ var OAuthBridge = class {
         continue;
       }
       if (record === void 0 || record.kind !== "grant") continue;
-      slots.push({ slotId, key: entry.key, record, status: sanitizeCredential(record) });
+      slots.push({
+        slotId,
+        key: entry.key,
+        record,
+        status: sanitizeCredential(record),
+        identity: credentialIdentityOf(record)
+      });
     }
     return slots;
   }
@@ -891,7 +941,13 @@ var OAuthBridge = class {
       });
       if (!wrote) return void 0;
       const result = stored ?? record;
-      return { slotId, key, record: result, status: sanitizeCredential(result) };
+      return {
+        slotId,
+        key,
+        record: result,
+        status: sanitizeCredential(result),
+        identity: credentialIdentityOf(result)
+      };
     };
     const preferred = slotIdFor(identity);
     if (!used.has(preferred)) {
@@ -926,9 +982,12 @@ var OAuthBridge = class {
     const active = await this.credentials.readRecord(key);
     if (active === void 0 || active.kind !== "grant") return;
     const slots = await this.listVaultSlots(provider);
-    const match = findMatchingSlot(sanitizeCredential(active), slots);
+    const match = findMatchingSlot(credentialIdentityOf(active), slots);
     if (match !== void 0) {
-      await this.credentials.modifyRecord(match.key, async () => active);
+      await this.credentials.modifyRecord(match.key, async (current) => {
+        if (current === void 0 || current.kind !== "grant") return void 0;
+        return mergeGrantRecord(active, current);
+      });
       return;
     }
     await this.createVaultSlot(provider, active, new Set(slots.map((slot) => slot.slotId)));

@@ -415,9 +415,10 @@ test('sanitizeCredential falls back to top-level jwt.email and ignores malformed
 })
 
 /** Build a grant record whose optional email/plan claims live inside a fake JWT. */
-function grantRecord({ access = 'SECRET_ACCESS', refresh = 'SECRET_REFRESH', expires = 2100000000000, accountId, email, planType } = {}) {
+function grantRecord({ access = 'SECRET_ACCESS', refresh = 'SECRET_REFRESH', expires = 2100000000000, accountId, email, planType, clientId } = {}) {
   const payload = { type: 'oauth', access, refresh, expires }
   if (accountId !== undefined) payload.accountId = accountId
+  if (clientId !== undefined) payload.clientId = clientId
   if (email !== undefined || planType !== undefined) {
     const claims = {}
     if (email !== undefined) claims['https://api.openai.com/profile'] = { email }
@@ -429,6 +430,10 @@ function grantRecord({ access = 'SECRET_ACCESS', refresh = 'SECRET_REFRESH', exp
 
 function vaultKeys(credentials) {
   return [...credentials.records.keys()].filter(key => key.startsWith('pi-ai-oauth/'))
+}
+
+function openaiVaultKeys(credentials) {
+  return [...credentials.records.keys()].filter(key => /^pi-ai-oauth\/openai-[0-9a-f]{8}$/.test(key))
 }
 
 test('account routes enforce two-segment keys, strict slot ids, and missing accounts', async () => {
@@ -1036,6 +1041,72 @@ test('same-email SIWC accounts with different accountIds keep distinct vault slo
   bridge.dispose()
 })
 
+test('a pi-ai refresh that drops SIWC metadata keeps the original vault slot and email', async () => {
+  const { authorization, credentials } = setup()
+  addOpenAIApiKeyFlow(authorization)
+  const bridge = new OAuthBridge({
+    authorization,
+    credentials,
+    loginOpenAIChatGPT: async () => siwcResult({
+      access: 'SIWC_ACCESS',
+      refresh: 'SIWC_REFRESH',
+      clientId: 'CLIENT_SIWC',
+      metadata: { accountId: 'acct_siwc', email: 'siwc@example.com', planType: 'plus' },
+    }),
+  })
+  bridge.begin(openaiKey)
+  await settle()
+
+  let flow = (await bridge.listFlows())[0]
+  assert.equal(flow.accounts.length, 1)
+  const slotId = flow.accounts[0].slotId
+  const vaultKey = `pi-ai-oauth/openai-${slotId}`
+  assert.equal(credentials.records.get(vaultKey).payload.email, 'siwc@example.com')
+
+  // The host pi-ai refresh writes back only the standard grant fields and the
+  // refreshed access token carries neither the email nor the account id.
+  credentials.records.set(openaiKey, {
+    kind: 'grant',
+    payload: {
+      type: 'oauth',
+      access: 'REFRESHED_ACCESS',
+      refresh: 'REFRESHED_REFRESH',
+      expires: 2200000000000,
+      clientId: 'CLIENT_SIWC',
+      scopes: ['openid', 'offline_access'],
+    },
+  })
+
+  // Reading must still resolve the original slot instead of adopting an
+  // anonymous 8-hex slot.
+  flow = (await bridge.listFlows())[0]
+  assert.equal(flow.accounts.length, 1)
+  assert.equal(flow.accounts[0].slotId, slotId)
+  assert.equal(flow.accounts[0].email, 'siwc@example.com')
+  assert.equal(flow.accounts[0].active, true)
+  assert.deepEqual(openaiVaultKeys(credentials), [vaultKey])
+
+  // Switching to the already-active slot forces a backup sync while keeping it active.
+  await bridge.switchAccount(openaiKey, slotId)
+
+  flow = (await bridge.listFlows())[0]
+  assert.equal(flow.accounts.length, 1)
+  assert.equal(flow.accounts[0].slotId, slotId)
+  assert.equal(flow.accounts[0].email, 'siwc@example.com')
+  assert.equal(flow.accounts[0].active, true)
+  assert.deepEqual(openaiVaultKeys(credentials), [vaultKey])
+  const vault = credentials.records.get(vaultKey).payload
+  assert.equal(vault.access, 'REFRESHED_ACCESS')
+  assert.equal(vault.refresh, 'REFRESHED_REFRESH')
+  assert.equal(vault.expires, 2200000000000)
+  assert.equal(vault.clientId, 'CLIENT_SIWC')
+  assert.deepEqual(vault.scopes, ['openid', 'offline_access'])
+  assert.equal(vault.email, 'siwc@example.com')
+  assert.equal(vault.accountId, 'acct_siwc')
+  assert.equal(vault.planType, 'plus')
+  bridge.dispose()
+})
+
 test('an active API key record never reports configured OAuth status', async () => {
   const { authorization, credentials } = setup()
   addOpenAIApiKeyFlow(authorization)
@@ -1067,4 +1138,110 @@ test('local OpenAI SIWC failures surface as error snapshots and leave the API ke
   assert.equal(flow.attempt.error, 'Port 1455 is in use')
   assert.deepEqual(credentials.records.get(openaiKey), { kind: 'api-key', key: 'sk-safe' })
   bridge.dispose()
+})
+
+test('a client-id match with multiple same-client slots never merges into the first slot', async () => {
+  const { credentials, bridge } = setup()
+  const slotA = 'a1b2c3d4'
+  const slotB = 'b2c3d4e5'
+  const keyA = `pi-ai-oauth/openai-codex-${slotA}`
+  const keyB = `pi-ai-oauth/openai-codex-${slotB}`
+  credentials.records.set(keyA, grantRecord({ accountId: 'acct_a', clientId: 'shared-client', refresh: 'R_A' }))
+  credentials.records.set(keyB, grantRecord({ accountId: 'acct_b', clientId: 'shared-client', refresh: 'R_B' }))
+  // A refresh dropped accountId/email but kept the shared client id.
+  credentials.records.set(flowKey, grantRecord({ clientId: 'shared-client', refresh: 'R_REFRESHED' }))
+
+  const flow = (await bridge.listFlows())[0]
+  assert.equal(credentials.records.get(keyA).payload.refresh, 'R_A')
+  assert.equal(credentials.records.get(keyB).payload.refresh, 'R_B')
+  assert.equal(credentials.records.get(keyA).payload.accountId, 'acct_a')
+  assert.equal(credentials.records.get(keyB).payload.accountId, 'acct_b')
+  assert.equal(flow.accounts.length, 3)
+  const adopted = flow.accounts.find(account => account.slotId !== slotA && account.slotId !== slotB)
+  assert.ok(adopted !== undefined)
+  assert.equal(credentials.records.get(`pi-ai-oauth/openai-codex-${adopted.slotId}`).payload.refresh, 'R_REFRESHED')
+})
+
+test('a client-id match with conflicting emails never overwrites a slot', async () => {
+  const { credentials, bridge } = setup()
+  const slotA = 'a1b2c3d4'
+  const slotB = 'b2c3d4e5'
+  const keyA = `pi-ai-oauth/openai-codex-${slotA}`
+  const keyB = `pi-ai-oauth/openai-codex-${slotB}`
+  credentials.records.set(keyA, grantRecord({ email: 'a@example.com', clientId: 'shared-client', refresh: 'R_A' }))
+  credentials.records.set(keyB, grantRecord({ email: 'b@example.com', clientId: 'shared-client', refresh: 'R_B' }))
+  credentials.records.set(flowKey, grantRecord({ email: 'c@example.com', clientId: 'shared-client', refresh: 'R_C' }))
+
+  const flow = (await bridge.listFlows())[0]
+  assert.equal(credentials.records.get(keyA).payload.refresh, 'R_A')
+  assert.equal(credentials.records.get(keyB).payload.refresh, 'R_B')
+  assert.equal(flow.accounts.length, 3)
+  const adopted = flow.accounts.find(account => account.slotId !== slotA && account.slotId !== slotB)
+  assert.ok(adopted !== undefined)
+  assert.equal(adopted.email, 'c@example.com')
+  assert.equal(credentials.records.get(`pi-ai-oauth/openai-codex-${adopted.slotId}`).payload.refresh, 'R_C')
+})
+
+test('anonymous fallback matching skips slots with a different client id', async () => {
+  const { credentials, bridge } = setup()
+  const slotA = 'a1b2c3d4'
+  const keyA = `pi-ai-oauth/openai-codex-${slotA}`
+  credentials.records.set(keyA, grantRecord({ clientId: 'old-client', refresh: 'R_OLD' }))
+  credentials.records.set(flowKey, grantRecord({ clientId: 'new-client', refresh: 'R_NEW' }))
+
+  const flow = (await bridge.listFlows())[0]
+  assert.equal(credentials.records.get(keyA).payload.refresh, 'R_OLD')
+  assert.equal(credentials.records.get(keyA).payload.clientId, 'old-client')
+  assert.equal(flow.accounts.length, 2)
+  const adopted = flow.accounts.find(account => account.slotId !== slotA)
+  assert.ok(adopted !== undefined)
+  assert.equal(credentials.records.get(`pi-ai-oauth/openai-codex-${adopted.slotId}`).payload.refresh, 'R_NEW')
+})
+
+test('active sync does not resurrect a vault slot deleted before the write', async () => {
+  const { authorization, credentials, bridge } = setup()
+  const slotA = 'a1b2c3d4'
+  const keyA = `pi-ai-oauth/openai-codex-${slotA}`
+  credentials.records.set(keyA, grantRecord({ accountId: 'acct_123', refresh: 'R_OLD' }))
+  credentials.records.set(flowKey, grantRecord({ accountId: 'acct_123', refresh: 'R_NEW' }))
+
+  const originalModify = credentials.modifyRecord.bind(credentials)
+  let sabotaged = false
+  credentials.modifyRecord = async (key, mutate) => {
+    if (!sabotaged && key === keyA) {
+      sabotaged = true
+      credentials.records.delete(key)
+    }
+    return originalModify(key, mutate)
+  }
+  authorization.behavior = async () => ({ status: 'cancelled' })
+
+  bridge.begin(flowKey)
+  await settle()
+  assert.equal(sabotaged, true)
+  assert.equal(credentials.records.has(keyA), false)
+})
+
+test('active sync does not overwrite a vault slot replaced by a non-grant record', async () => {
+  const { authorization, credentials, bridge } = setup()
+  const slotA = 'a1b2c3d4'
+  const keyA = `pi-ai-oauth/openai-codex-${slotA}`
+  credentials.records.set(keyA, grantRecord({ accountId: 'acct_123', refresh: 'R_OLD' }))
+  credentials.records.set(flowKey, grantRecord({ accountId: 'acct_123', refresh: 'R_NEW' }))
+
+  const originalModify = credentials.modifyRecord.bind(credentials)
+  let sabotaged = false
+  credentials.modifyRecord = async (key, mutate) => {
+    if (!sabotaged && key === keyA) {
+      sabotaged = true
+      credentials.records.set(key, { kind: 'api-key', key: 'sk-replacement' })
+    }
+    return originalModify(key, mutate)
+  }
+  authorization.behavior = async () => ({ status: 'cancelled' })
+
+  bridge.begin(flowKey)
+  await settle()
+  assert.equal(sabotaged, true)
+  assert.deepEqual(credentials.records.get(keyA), { kind: 'api-key', key: 'sk-replacement' })
 })
