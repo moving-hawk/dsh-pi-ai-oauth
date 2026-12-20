@@ -7,7 +7,11 @@
 - 已安装并运行 DeepSeek Harness（内置 `@deepseek-ai/dsh-llm-pi-ai` 与 `@earendil-works/pi-ai`）。
 - Node.js `>= 22.19.0`。
 
-## 2. 安装与启用（开发/本地安装）
+## 2. 安装与启用
+
+日常使用请参照 [README 的安装说明](../../README.md#安装)，通过 CLI 或 Web 插件页从 npm 安装。
+
+### 开发 / 本地安装
 
 在 DSH Plugin Manager 中将本仓库目录作为本地 bundle 安装并启用（或通过 `plugin_manager` 工具安装；修改源码后先运行 `npm run check` 重建 `dist/`）。启用后刷新 Web GUI，Settings 左侧导航将出现 **OAuth 登录** 分节。
 
