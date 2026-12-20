@@ -1,11 +1,14 @@
 {
   "name": "@moving-hawk/dsh-pi-ai-oauth",
   "version": "0.1.0",
-  "private": true,
   "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "repository": {
     "type": "git",
-    "url": "https://github.com/moving-hawk/dsh-pi-ai-oauth.git"
+    "url": "git+https://github.com/moving-hawk/dsh-pi-ai-oauth.git"
   },
   "description": "OAuth sign-in settings page for the built-in llm-pi-ai model providers of DeepSeek Harness.",
   "type": "module",
@@ -16,7 +19,6 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
-    "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
   "files": [
@@ -46,7 +48,8 @@
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
     "test": "node --test test/",
-    "check": "npm run typecheck && npm run build && npm test"
+    "check": "npm run typecheck && npm run build && npm test",
+    "prepublishOnly": "npm run check"
   },
   "devDependencies": {
     "@types/node": "^22.19.0",
