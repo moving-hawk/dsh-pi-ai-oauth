@@ -1,8 +1,14 @@
 {
   "name": "@moving-hawk/dsh-pi-ai-oauth",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
-  "keywords": ["deepseek-harness", "dsh", "dsh-plugin", "pi-ai", "oauth"],
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "pi-ai",
+    "oauth"
+  ],
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -31,7 +37,7 @@
     "docs"
   ],
   "engines": {
-    "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1",
+    "dsh": ">=0.3.0-rc.4",
     "node": ">=22.19.0"
   },
   "dsh": {
